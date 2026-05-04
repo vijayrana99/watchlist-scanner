@@ -42,13 +42,12 @@ ENDPOINT_PRICES = "/sastoshare/home-summary/prices"
 ENDPOINT_HOME_SUMMARY = "/sastoshare/home-summary/weekly-monthly-gain"
 
 ENDPOINT_MARKET_SUMMARY = None
-ENDPOINT_FINANCIALS = None
 ENDPOINT_DIVIDEND_HISTORY = "/sastoshare/dividend-book/book-trend"
 INERTIA_VERSION = "4bb971092e7e75558cf16ff447cf0941"
 ENDPOINT_STOCK_FUNDAMENTALS = "/ajax/signals"
 ENDPOINT_STOCK_FINANCIALS = "/sastoshare/tearsheet/filter/financials"
 ENDPOINT_FINANCIALS_MENU = "/ajax/financials-menu"
-ENDPOINT_FUNDAMENTALS = "/ajax/signals"
+ENDPOINT_PRICE_SUMMARY = "/sastoshare/tearsheet/filter/price-summary"
 ENDPOINT_PRICE_PERFORMANCE = "/sastoshare/tearsheet/filter/price-performance"
 ENDPOINT_UPCOMING_EVENTS = None
 
