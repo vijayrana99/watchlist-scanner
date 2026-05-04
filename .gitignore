@@ -1,0 +1,10 @@
+.env
+session.json
+sessions/
+output/
+scratch/
+venv/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
