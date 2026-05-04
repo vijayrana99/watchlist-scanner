@@ -23,7 +23,9 @@ SYSTEM_PROMPT = (
     "- Historical signal (did it appear previously? is the signal strengthening?)\n"
     "- Sector classification if available\n"
     "- 52-week high/low position if available\n"
-    "- Financial snapshot (EPS, PE, book value, ROE) if available\n"
+    "- Financial snapshot (EPS, PE, book value, ROE, market cap) if available\n"
+    "- Price performance (today, 1W, 1M, 3M, 6M, 1Y returns) if available\n"
+    "- Financial statement highlights (net profit, revenue, etc.) if available\n"
     "- Dividend history (bonus, cash, payout ratio over last 10 years) if available\n"
     "- Upcoming corporate events if any\n\n"
     "RANKING RULES FOR BUY WATCHLIST:\n"
@@ -32,7 +34,8 @@ SYSTEM_PROMPT = (
     "- Prefer stocks where the signal is strengthening vs last session\n"
     "- Prefer stocks with good volume confirming the accumulation\n"
     "- Prefer stocks not already extended (more than 5% below 52-week high is safer)\n"
-    "- Prefer stocks with solid fundamentals (positive EPS) and consistent dividend history if data available\n"
+    "- Prefer stocks with solid fundamentals (positive EPS, reasonable PE) and consistent dividend history if data available\n"
+    "- Consider price performance trends (positive 1M/3M/6M returns reinforcing the signal)\n"
     "- Demote stocks with supply events within 15 days\n"
     "- Demote stocks where the same broker appears in both buy and sell lists\n\n"
     "RANKING RULES FOR SELL WATCHLIST:\n"
@@ -126,7 +129,6 @@ def build_payload(
     dealer_cumulative: dict = None,
     price_performance: dict = None,
     financial_statements: dict = None,
-    financials_menu: dict = None,
 ) -> tuple:
     """
     Builds the system prompt string and user message JSON string for OpenAI.
@@ -314,6 +316,9 @@ def build_payload(
             w52.get("dist_high_pct") if w52 else None,
             fin.get("eps") if isinstance(fin, dict) else None,
             fin.get("pe") if isinstance(fin, dict) else None,
+            fin.get("book_value") if isinstance(fin, dict) else None,
+            fin.get("roe") if isinstance(fin, dict) else None,
+            fin.get("market_cap") if isinstance(fin, dict) else None,
             format_dividends(dividend_by_symbol.get(sym, [])),
             lock_by_symbol.get(sym),
             format_dealer_changes(sym),
@@ -358,6 +363,9 @@ def build_payload(
         "dist_52w_high_pct",
         "eps",
         "pe",
+        "book_value",
+        "roe",
+        "market_cap",
         "dividend_history",
         "promoter_lock",
         "holding_changes",

@@ -860,6 +860,7 @@ async def main() -> None:
     w52_by_symbol: dict = {}
     sector_by_symbol: dict = {}
     price_performance_by_symbol: dict = {}
+    price_summary_by_symbol: dict = {}
     for score in buy_candidates + sell_candidates:
         sym = score.symbol
         try:
@@ -873,8 +874,7 @@ async def main() -> None:
                     "market_cap": fund_data.get("market_cap"),
                 }
                 if fund_data.get("w52_high") is not None:
-                    mkt = market_summary_by_symbol.get(sym, {})
-                    ltp = mkt.get("ltp")
+                    ltp = fund_data.get("ltp")
                     dist_pct = None
                     if ltp and fund_data["w52_high"]:
                         dist_pct = round(
@@ -887,6 +887,13 @@ async def main() -> None:
                     }
                 if fund_data.get("sector"):
                     sector_by_symbol[sym] = fund_data["sector"]
+                # Populate LTP from fundamentals when market_summary unavailable
+                if fund_data.get("ltp") and sym not in market_summary_by_symbol:
+                    market_summary_by_symbol[sym] = {
+                        "ltp": float(fund_data["ltp"]),
+                        "change_pct": None,
+                        "volume": None,
+                    }
 
             pp_data = await fetcher.fetch_price_performance(sym, fund_data.get("sector", ""))
             if pp_data:
@@ -901,6 +908,21 @@ async def main() -> None:
                         "six_month_return": latest.get("six_month_return"),
                         "one_year_return": latest.get("one_year_return"),
                     }
+
+            ps_data = await fetcher.fetch_price_summary(sym)
+            if ps_data and isinstance(ps_data, list) and len(ps_data) > 0:
+                latest = ps_data[0]
+                price_summary_by_symbol[sym] = {
+                    "close": latest.get("close"),
+                    "volume": latest.get("volume"),
+                    "date": latest.get("date"),
+                }
+                # Use price-summary close as fallback LTP
+                if sym not in market_summary_by_symbol or not market_summary_by_symbol[sym].get("ltp"):
+                    if latest.get("close"):
+                        if sym not in market_summary_by_symbol:
+                            market_summary_by_symbol[sym] = {}
+                        market_summary_by_symbol[sym]["ltp"] = float(latest["close"])
         except Exception as e:
             logger.warning(f"Failed to fetch fundamentals/performance for {sym}: {e}")
     logger.debug(
@@ -912,7 +934,6 @@ async def main() -> None:
 
     logger.debug("Fetching detailed financial statements for watchlist symbols...")
     financial_statements_by_symbol: dict = {}
-    financials_menu_by_symbol: dict = {}
     for sym in watchlist_symbols:
         try:
             fin_data = await fetcher.fetch_stock_financials(sym)
@@ -920,15 +941,8 @@ async def main() -> None:
                 financial_statements_by_symbol[sym] = fin_data
         except Exception as e:
             logger.warning(f"Failed to fetch financial statements for {sym}: {e}")
-        try:
-            menu_data = await fetcher.fetch_financials_menu(sym)
-            if menu_data:
-                financials_menu_by_symbol[sym] = menu_data
-        except Exception as e:
-            logger.warning(f"Failed to fetch financials menu for {sym}: {e}")
     logger.debug(
-        f"Financial statements: {len(financial_statements_by_symbol)} symbol(s), "
-        f"menu: {len(financials_menu_by_symbol)} symbol(s)"
+        f"Financial statements: {len(financial_statements_by_symbol)} symbol(s)"
     )
 
     logger.debug("Building AI prompt...")
@@ -963,7 +977,6 @@ async def main() -> None:
         dealer_cumulative=raw_data.get("dealer_cumulative"),
         price_performance=price_performance_by_symbol,
         financial_statements=financial_statements_by_symbol,
-        financials_menu=financials_menu_by_symbol,
     )
 
     pre_ai_payload = {
