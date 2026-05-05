@@ -131,6 +131,32 @@ def _load_cookies() -> dict[str, str]:
     return {cookie["name"]: cookie["value"] for cookie in cookies_list}
 
 
+def _load_fsk_from_cookies() -> str:
+    """
+    Extracts the 'fsk' cookie value from session.json.
+    The fsk token is set by NepseAlpha after login and is required
+    as a query parameter for httpx/APIRequestContext API calls.
+    """
+    try:
+        cookies = _load_cookies()
+        return cookies.get("fsk", "")
+    except (FileNotFoundError, json.JSONDecodeError):
+        return ""
+
+
+def _load_fsk_from_cookies() -> str:
+    """
+    Extracts the 'fsk' cookie value from session.json.
+    The fsk token is set by NepseAlpha after login and is required
+    as a query parameter for httpx/APIRequestContext API calls.
+    """
+    try:
+        cookies = _load_cookies()
+        return cookies.get("fsk", "")
+    except (FileNotFoundError, json.JSONDecodeError):
+        return ""
+
+
 async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] = None) -> tuple[int, Any]:
     """
     Uses the authenticated page's native fetch.

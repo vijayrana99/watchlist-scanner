@@ -452,6 +452,9 @@ async def _create_authenticated_request_context():
 
             if await _sastoshare_api_session_is_valid(page):
                 logger.success("Authentication complete.")
+                cookie_fsk = fetcher._load_fsk_from_cookies()
+                if cookie_fsk:
+                    config.FSK = cookie_fsk
                 return playwright, browser, page
 
             if attempt == 1 and config.SESSION_FILE.exists():
@@ -659,6 +662,14 @@ async def main() -> None:
 
     supply_events_by_symbol: dict = {}
     upper_circuits: set = set()
+    financials_by_symbol: dict = {}
+    w52_by_symbol: dict = {}
+    sector_by_symbol: dict = {}
+    price_performance_by_symbol: dict = {}
+    financials_by_symbol: dict = {}
+    w52_by_symbol: dict = {}
+    sector_by_symbol: dict = {}
+    price_performance_by_symbol: dict = {}
 
     accum_today = raw_data["top_accumulation"].get("today", {})
     dist_today = raw_data["top_distribution"].get("today", {})
@@ -856,13 +867,8 @@ async def main() -> None:
     raw_data["dealer_cumulative"] = dealer_cumulative
 
     logger.debug("Fetching stock fundamentals for watchlist symbols...")
-    financials_by_symbol: dict = {}
-    w52_by_symbol: dict = {}
-    sector_by_symbol: dict = {}
-    price_performance_by_symbol: dict = {}
-    price_summary_by_symbol: dict = {}
-    for score in buy_candidates + sell_candidates:
-        sym = score.symbol
+
+    async def _fetch_single_fundamentals(sym: str) -> None:
         try:
             fund_data = await fetcher.fetch_stock_fundamentals(sym)
             if fund_data:
@@ -887,7 +893,6 @@ async def main() -> None:
                     }
                 if fund_data.get("sector"):
                     sector_by_symbol[sym] = fund_data["sector"]
-                # Populate LTP from fundamentals when market_summary unavailable
                 if fund_data.get("ltp") and sym not in market_summary_by_symbol:
                     market_summary_by_symbol[sym] = {
                         "ltp": float(fund_data["ltp"]),
@@ -895,11 +900,11 @@ async def main() -> None:
                         "volume": None,
                     }
 
-            pp_data = await fetcher.fetch_price_performance(sym, fund_data.get("sector", ""))
+            pp_data = await fetcher.fetch_price_performance(sym, fund_data.get("sector", "") if fund_data else "")
             if pp_data:
-                monthly_trend = pp_data.get("monthly_trend", [])
-                if monthly_trend and isinstance(monthly_trend, list):
-                    latest = monthly_trend[0]
+                mt = pp_data.get("monthly_trend", [])
+                if mt and isinstance(mt, list):
+                    latest = mt[0]
                     price_performance_by_symbol[sym] = {
                         "today_return": latest.get("today_return"),
                         "one_week_return": latest.get("one_week_return"),
@@ -912,12 +917,6 @@ async def main() -> None:
             ps_data = await fetcher.fetch_price_summary(sym)
             if ps_data and isinstance(ps_data, list) and len(ps_data) > 0:
                 latest = ps_data[0]
-                price_summary_by_symbol[sym] = {
-                    "close": latest.get("close"),
-                    "volume": latest.get("volume"),
-                    "date": latest.get("date"),
-                }
-                # Use price-summary close as fallback LTP
                 if sym not in market_summary_by_symbol or not market_summary_by_symbol[sym].get("ltp"):
                     if latest.get("close"):
                         if sym not in market_summary_by_symbol:
@@ -925,6 +924,14 @@ async def main() -> None:
                         market_summary_by_symbol[sym]["ltp"] = float(latest["close"])
         except Exception as e:
             logger.warning(f"Failed to fetch fundamentals/performance for {sym}: {e}")
+
+    sem = asyncio.Semaphore(10)
+    async def _fetch_with_sem(sym: str) -> None:
+        async with sem:
+            await _fetch_single_fundamentals(sym)
+
+    fund_symbols = list({s.symbol for s in buy_candidates + sell_candidates})
+    await asyncio.gather(*[_fetch_with_sem(s) for s in fund_symbols])
     logger.debug(
         f"Fundamentals: {len(financials_by_symbol)} symbol(s), "
         f"{len(sector_by_symbol)} with sector, "
@@ -934,13 +941,16 @@ async def main() -> None:
 
     logger.debug("Fetching detailed financial statements for watchlist symbols...")
     financial_statements_by_symbol: dict = {}
-    for sym in watchlist_symbols:
+
+    async def _fetch_single_financials(sym: str) -> None:
         try:
             fin_data = await fetcher.fetch_stock_financials(sym)
             if fin_data:
                 financial_statements_by_symbol[sym] = fin_data
         except Exception as e:
             logger.warning(f"Failed to fetch financial statements for {sym}: {e}")
+
+    await asyncio.gather(*[_fetch_single_financials(s) for s in watchlist_symbols])
     logger.debug(
         f"Financial statements: {len(financial_statements_by_symbol)} symbol(s)"
     )
