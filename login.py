@@ -15,31 +15,36 @@ async def wait_for_cloudflare(page: Page, timeout_ms: int = 30000) -> bool:
     """
     Detects if the page is currently showing a Cloudflare challenge
     and waits for it to resolve.
+
+    Uses a fast-path: if no CF indicators are present on first check,
+    returns True immediately without entering the polling loop.
     """
-    # Cloudflare indicators:
-    # - Title: "Just a moment..." or "Checking your browser"
-    # - Selectors: #cf-content, .cf-browser-verification, .ray_id
-    
     cloudflare_titles = ["Just a moment...", "Checking your browser", "Verify you are human"]
-    
     try:
         title = await page.title()
-        if any(ct in title for ct in cloudflare_titles) or await page.query_selector("#cf-content"):
-            logger.info("Cloudflare challenge detected. Waiting for resolution...")
-            
-            # Wait for the challenge to disappear (title change or specific element removal)
-            # We wait until the title is NOT one of the cloudflare titles
-            # and the cf-content is gone.
-            start_time = asyncio.get_event_loop().time()
-            while (asyncio.get_event_loop().time() - start_time) < (timeout_ms / 1000):
+        has_cf_element = await page.query_selector("#cf-content")
+
+        # Fast-path: no CF challenge detected at all
+        if not any(ct in title for ct in cloudflare_titles) and not has_cf_element:
+            return True
+
+        # CF actually detected — poll until resolved
+        logger.info("Cloudflare challenge detected. Waiting for resolution...")
+        start = asyncio.get_event_loop().time()
+        timeout = timeout_ms / 1000
+        while (asyncio.get_event_loop().time() - start) < timeout:
+            try:
                 title = await page.title()
-                if not any(ct in title for ct in cloudflare_titles) and not await page.query_selector("#cf-content"):
-                    logger.info("Cloudflare challenge resolved ✓")
+                has_cf = await page.query_selector("#cf-content")
+                if not any(ct in title for ct in cloudflare_titles) and not has_cf:
+                    logger.info("Cloudflare challenge resolved \u2713")
                     return True
-                await asyncio.sleep(1)
-            
-            logger.warning("Cloudflare challenge did not resolve within timeout.")
-            return False
+            except Exception:
+                pass
+            await asyncio.sleep(1)
+
+        logger.warning("Cloudflare challenge did not resolve within timeout.")
+        return False
     except Exception as e:
         logger.warning(f"Error while checking for Cloudflare: {e}")
         return False

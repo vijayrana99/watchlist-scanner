@@ -195,13 +195,13 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
         if _cf_retries >= 2:
             raise Exception(f"Cloudflare challenge not resolved after {_cf_retries} retries for {path}")
         logger.warning(f"Cloudflare detected during fetch of {path}. Reloading page...")
-        from login import wait_for_cloudflare
-        # Reload the current page to trigger CF challenge resolution
-        await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
-        resolved = await wait_for_cloudflare(_BROWSER_PAGE)
-        if not resolved:
-            raise Exception(f"Cloudflare challenge timed out for {path}")
-        # Retry once after waiting
+        # Reload the page to trigger CF challenge resolution
+        try:
+            await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
+        except Exception as e:
+            logger.warning(f"Page reload failed for {path}: {e} — sleeping instead")
+            await asyncio.sleep(10)
+        # Retry after reload/sleep
         logger.info(f"Retrying fetch of {path} after Cloudflare wait...")
         return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
 

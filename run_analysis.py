@@ -878,10 +878,9 @@ async def main() -> None:
                 wait_until="domcontentloaded",
                 timeout=30000,
             )
-            # Wait for Cloudflare challenge to resolve if present on the tearsheet page
-            cf_resolved = await login.wait_for_cloudflare(browser_page)
-            if not cf_resolved:
-                logger.warning(f"Cloudflare challenge not resolved after navigating to tearsheet for {sym}")
+            # Wait for CF on the tearsheet page; proceed even if it times out
+            await login.wait_for_cloudflare(browser_page, timeout_ms=15000)
+            await asyncio.sleep(1)
             await fetcher.human_delay(1.0, 2.5)
 
             fund_data = await fetcher.fetch_stock_fundamentals(sym)
