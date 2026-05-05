@@ -838,8 +838,8 @@ async def main() -> None:
     except Exception as e:
         logger.error(f"Failed to fetch/filter promoter lock: {e}")
 
-    # Fetch dealer cumulative (broker holding changes) for candidate symbols
-    dealer_symbols = list(holding_symbols)  # same set as broker holdings
+    # Fetch dealer cumulative (broker holding changes) for all watchlist symbols
+    dealer_symbols = list(watchlist_symbols)
     logger.debug(
         f"Fetching dealer cumulative for {len(dealer_symbols)} symbol(s)..."
     )
@@ -853,7 +853,9 @@ async def main() -> None:
         logger.warning(f"Could not open dealer cumulative page before fetches: {e}")
 
     dealer_cumulative: dict = {}
-    for symbol in dealer_symbols:
+    for i, symbol in enumerate(dealer_symbols):
+        if i > 0:
+            await fetcher.human_delay(1.0, 3.0)
         try:
             dealer_cumulative[symbol] = await fetcher.fetch_dealer_cumulative(symbol)
         except Exception as e:
@@ -870,6 +872,16 @@ async def main() -> None:
 
     async def _fetch_single_fundamentals(sym: str) -> None:
         try:
+            # Navigate to the tearsheet page first to establish session for this endpoint
+            await browser_page.goto(
+                f"https://nepsealpha.com/sastoshare/tearsheet/{sym}",
+                wait_until="domcontentloaded",
+                timeout=30000,
+            )
+            # Wait for Cloudflare challenge to resolve if present on the tearsheet page
+            await login.wait_for_cloudflare(browser_page)
+            await asyncio.sleep(1.5)
+
             fund_data = await fetcher.fetch_stock_fundamentals(sym)
             if fund_data:
                 financials_by_symbol[sym] = {
@@ -925,13 +937,11 @@ async def main() -> None:
         except Exception as e:
             logger.warning(f"Failed to fetch fundamentals/performance for {sym}: {e}")
 
-    sem = asyncio.Semaphore(10)
-    async def _fetch_with_sem(sym: str) -> None:
-        async with sem:
-            await _fetch_single_fundamentals(sym)
-
     fund_symbols = list({s.symbol for s in buy_candidates + sell_candidates})
-    await asyncio.gather(*[_fetch_with_sem(s) for s in fund_symbols])
+    for i, sym in enumerate(fund_symbols):
+        if i > 0:
+            await fetcher.human_delay(1.0, 3.0)
+        await _fetch_single_fundamentals(sym)
     logger.debug(
         f"Fundamentals: {len(financials_by_symbol)} symbol(s), "
         f"{len(sector_by_symbol)} with sector, "
@@ -950,7 +960,10 @@ async def main() -> None:
         except Exception as e:
             logger.warning(f"Failed to fetch financial statements for {sym}: {e}")
 
-    await asyncio.gather(*[_fetch_single_financials(s) for s in watchlist_symbols])
+    for i, sym in enumerate(watchlist_symbols):
+        if i > 0:
+            await fetcher.human_delay(1.0, 3.0)
+        await _fetch_single_financials(sym)
     logger.debug(
         f"Financial statements: {len(financial_statements_by_symbol)} symbol(s)"
     )

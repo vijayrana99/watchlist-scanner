@@ -11,6 +11,7 @@ from typing import Optional
 
 from scorer import StockScore
 import config
+import logger
 
 
 SYSTEM_PROMPT = (
@@ -54,9 +55,81 @@ SYSTEM_PROMPT = (
     "INPUT FORMAT:\n"
     "- The user message is compact TOON-like text, not JSON.\n"
     "- Accumulation rows keep today, 1 week, and 2 week data separate.\n"
-    "- Broker flow cells use broker_id:qty:percent. Empty cells mean no data.\n"
+    "- Broker flow cells use broker_id:qty:percent format (e.g., 34:50000:2.5%). Empty cells mean no data.\n"
     "- Distribution is intentionally limited in this pass; use caution_symbols "
     "to avoid conflicted buy picks.\n\n"
+    "COLUMN DESCRIPTIONS (accumulation_candidates table):\n"
+    "  symbol: stock ticker\n"
+    "  score: pre-filter score (higher = stronger buy signal)\n"
+    "  sector: industry sector (e.g., Commercial Bank, Hydro Power)\n"
+    "  ltp: last traded price (NPR)\n"
+    "  chg_pct: daily change percent (may be empty if unavailable)\n"
+    "  volume: trading volume (may be empty if unavailable)\n"
+    "  buyer_count_today: number of distinct brokers buying today\n"
+    "  accum_today: broker accumulation today (broker_id:qty:percent, comma-separated)\n"
+    "  accum_1w: broker accumulation over 1 week (same format)\n"
+    "  accum_2w: broker accumulation over 2 weeks (same format)\n"
+    "  top_volume: 1 if stock is in top volume list, else 0\n"
+    "  top_gainer: 1 if stock is a top gainer, else 0\n"
+    "  prev_session: 1 if stock appeared in previous session, else 0\n"
+    "  sessions_5: number of sessions this stock appeared in last 5 (0-5)\n"
+    "  dist_52w_high_pct: percent below 52-week high (null if unavailable)\n"
+    "  eps: earnings per share (null if unavailable)\n"
+    "  pe: price-to-earnings ratio (null if unavailable)\n"
+    "  book_value: book value per share (null if unavailable)\n"
+    "  roe: return on equity percent (null if unavailable)\n"
+    "  market_cap: market capitalisation (null if unavailable)\n"
+    "  dividend_history: fiscal_year:bonus: cash:total, semicolon-separated per year\n"
+    "  promoter_lock: promoter lock-in end date (YYYY-MM-DD) if stock is locked\n"
+    "  holding_changes: dealer holding changes (B{id}:+{gain}|B{id}:{loss})\n"
+    "  events: upcoming corporate events or dates\n"
+    "  financial_highlights: key financial metrics (Particular=Value(FiscalYear))\n"
+    "  today_return: percent return today\n"
+    "  1w_return: percent return over 1 week\n"
+    "  1m_return: percent return over 1 month\n"
+    "  3m_return: percent return over 3 months\n"
+    "  6m_return: percent return over 6 months\n"
+    "  1y_return: percent return over 1 year\n"
+    "  score_breakdown: individual scoring components (rule=points, comma-separated)\n\n"
+    "SELL CANDIDATES SUMMARY COLUMNS:\n"
+    "  dist_today/dist_1w/dist_2w: presence flags (1 = has distribution data)\n"
+    "  seller_count_today: number of distinct brokers selling today\n\n"
+    "COLUMN DESCRIPTIONS (accumulation_candidates table):\n"
+    "  symbol: stock ticker\n"
+    "  score: pre-filter score (higher = stronger buy signal)\n"
+    "  sector: industry sector (e.g., Commercial Bank, Hydro Power)\n"
+    "  ltp: last traded price (NPR)\n"
+    "  chg_pct: daily change percent (may be empty if unavailable)\n"
+    "  volume: trading volume (may be empty if unavailable)\n"
+    "  buyer_count_today: number of distinct brokers buying today\n"
+    "  accum_today: broker accumulation today (broker_id:qty:percent, comma-separated)\n"
+    "  accum_1w: broker accumulation over 1 week (same format)\n"
+    "  accum_2w: broker accumulation over 2 weeks (same format)\n"
+    "  top_volume: 1 if stock is in top volume list, else 0\n"
+    "  top_gainer: 1 if stock is a top gainer, else 0\n"
+    "  prev_session: 1 if stock appeared in previous session, else 0\n"
+    "  sessions_5: number of sessions this stock appeared in last 5 (0-5)\n"
+    "  dist_52w_high_pct: percent below 52-week high (null if unavailable)\n"
+    "  eps: earnings per share (null if unavailable)\n"
+    "  pe: price-to-earnings ratio (null if unavailable)\n"
+    "  book_value: book value per share (null if unavailable)\n"
+    "  roe: return on equity percent (null if unavailable)\n"
+    "  market_cap: market capitalisation (null if unavailable)\n"
+    "  dividend_history: fiscal_year:bonus: cash:total, semicolon-separated per year\n"
+    "  promoter_lock: promoter lock-in end date (YYYY-MM-DD) if stock is locked\n"
+    "  holding_changes: dealer holding changes (B{id}:+{gain}|B{id}:{loss})\n"
+    "  events: upcoming corporate events or dates\n"
+    "  financial_highlights: key financial metrics (Particular=Value(FiscalYear))\n"
+    "  today_return: percent return today\n"
+    "  1w_return: percent return over 1 week\n"
+    "  1m_return: percent return over 1 month\n"
+    "  3m_return: percent return over 3 months\n"
+    "  6m_return: percent return over 6 months\n"
+    "  1y_return: percent return over 1 year\n"
+    "  score_breakdown: individual scoring components (rule=points, comma-separated)\n\n"
+    "SELL CANDIDATES SUMMARY COLUMNS:\n"
+    "  dist_today/dist_1w/dist_2w: presence flags (1 = has distribution data)\n"
+    "  seller_count_today: number of distinct brokers selling today\n\n"
     "OUTPUT FORMAT:\n"
     "Return ONLY valid JSON. No preamble, no markdown fences, no text outside the JSON.\n"
     "The response must start with { and end with }.\n\n"
@@ -160,7 +233,7 @@ def build_payload(
                 lock_by_symbol[sym] = entry.get("end_of_lock_period")
 
     # Build dealer cumulative top-5 rises/falls per symbol
-    # Response: list of {broker, value} where positive=rise, negative=fall
+    # Response: {symbol: {timeframe: [{broker, value}]}} where positive=rise, negative=fall
     dealer_by_symbol: dict = {}
     if dealer_cumulative:
         for sym, payload in dealer_cumulative.items():
@@ -168,11 +241,15 @@ def build_payload(
             if isinstance(payload, list):
                 entries = payload
             elif isinstance(payload, dict):
-                # Some endpoints wrap the list in a key
-                for key in ("data", "dealers", "results"):
-                    if isinstance(payload.get(key), list):
-                        entries = payload[key]
-                        break
+                # Unwrap the outer symbol key if present
+                inner = payload.get(sym, payload)
+                if isinstance(inner, list):
+                    entries = inner
+                elif isinstance(inner, dict):
+                    # Combine entries from one_day (rises) and one_day_asc (falls)
+                    for key in ("one_day", "one_day_asc"):
+                        if isinstance(inner.get(key), list):
+                            entries.extend(inner[key])
             if not entries:
                 continue
             rises = sorted(
@@ -185,6 +262,11 @@ def build_payload(
                 key=lambda x: x.get("value", 0),
             )[:5]
             dealer_by_symbol[sym] = {"rises": rises, "falls": falls}
+            logger.debug(
+                f"Dealer changes for {sym}: "
+                f"{len(rises)} rise(s), {len(falls)} fall(s) "
+                f"(extracted from {len(entries)} total entry/entries)"
+            )
 
     def get_flow_for_symbol(symbol: str, flow_data: dict) -> list:
         entries = []

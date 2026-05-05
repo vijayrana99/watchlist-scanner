@@ -197,8 +197,10 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
 
     # Cloudflare detection in browser fetch
     if "<title>Just a moment...</title>" in result["text"] or "cf-browser-verification" in result["text"]:
-        logger.warning(f"Cloudflare detected during fetch of {path}. Waiting...")
+        logger.warning(f"Cloudflare detected during fetch of {path}. Reloading page...")
         from login import wait_for_cloudflare
+        # Reload the current page to trigger CF challenge resolution
+        await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
         await wait_for_cloudflare(_BROWSER_PAGE)
         # Retry once after waiting
         logger.info(f"Retrying fetch of {path} after Cloudflare wait...")
@@ -629,86 +631,123 @@ async def fetch_stock_fundamentals(symbol: str) -> dict:
 
 def _parse_fundamentals_html(html: str) -> dict:
     """
-    Parses the HTML response from the fundamentals/signals endpoint.
+    Parses the HTML response from the fundamentals/signals endpoint using BeautifulSoup.
     Extracts EPS, PE ratio, sector, 52-week high/low, book value, ROE, market cap.
     """
     result: dict = {}
 
+    from bs4 import BeautifulSoup
     import re
 
-    # Extract 52-week high/low: "NPR.334.90/NPR.269.08"
-    m = re.search(r'52\s*Weeks?\s*High/Low[^<]*</th>\s*<td[^>]*>\s*NPR\.?([\d.]+)/NPR\.?([\d.]+)', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        result["w52_high"] = float(m.group(1))
-        result["w52_low"] = float(m.group(2))
+    soup = BeautifulSoup(html, "html.parser")
 
-    # Fallback: match loose NPR pattern with 52 week context
-    if "w52_high" not in result:
-        m = re.search(r'NPR\.(\d+\.?\d*)\s*/\s*NPR\.(\d+\.?\d*)', html)
+    # Helper: find the td in the same table row as a th containing label_text.
+    # Returns the text content of that td.
+    def _cell_for_header(label_text: str) -> str | None:
+        th = soup.find("th", string=re.compile(re.escape(label_text), re.IGNORECASE))
+        if th:
+            tr = th.find_parent("tr")
+            if tr:
+                # Get column index of this th
+                cols = tr.find_all(["th", "td"])
+                try:
+                    idx = cols.index(th)
+                except ValueError:
+                    return None
+                # Find the tbody tr in the same table
+                table = tr.find_parent("table")
+                if table:
+                    body_tr = table.find("tbody")
+                    if body_tr:
+                        data_tr = body_tr.find("tr")
+                        if data_tr:
+                            data_cells = data_tr.find_all("td")
+                            if idx < len(data_cells):
+                                return data_cells[idx].get_text(strip=True)
+        return None
+
+    # Helper: extract first float from a string like "NPR. 334.90" or "Rs. 25.50"
+    def _extract_number(text: str) -> float | None:
+        if not text:
+            return None
+        m = re.search(r'([\d,]+\.?\d*)', text.replace(',', ''))
         if m:
-            result["w52_high"] = float(m.group(1))
-            result["w52_low"] = float(m.group(2))
+            try:
+                return float(m.group(1))
+            except ValueError:
+                pass
+        return None
 
-    # Extract LTP
-    m = re.search(r'LTP[^<]*</th>\s*<td[^>]*>\s*NPR\.?\s*([\d.]+)', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        result["ltp"] = float(m.group(1))
+    # 52-week high/low — look for "NPR.XXX/NPR.XXX" pattern in any td
+    for cell in soup.find_all("td"):
+        text = cell.get_text(strip=True)
+        m = re.search(r'NPR\.?\s*([\d.]+)\s*/\s*NPR\.?\s*([\d.]+)', text)
+        if m:
+            try:
+                result["w52_high"] = float(m.group(1))
+                result["w52_low"] = float(m.group(2))
+            except ValueError:
+                pass
+            break
 
-    # Sector - usually appears in a separate section
-    m = re.search(r'Sector[^:<]*[:]?\s*</[^>]*>\s*<[^>]*>\s*([A-Za-z\s&/]+?)<', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        sector = m.group(1).strip()
-        if sector and len(sector) < 50:
-            result["sector"] = sector
+    # LTP — find cell in same row as "LTP" header
+    ltp_raw = _cell_for_header("LTP")
+    if ltp_raw:
+        num = _extract_number(ltp_raw)
+        if num:
+            result["ltp"] = num
 
-    # EPS: number prefixed by Rs. or just a number in the fundamentals table
-    # Look for tables/sections mentioning EPS
-    m = re.search(r'EPS[^<]*</span>|<td[^>]*>EPS[^<]*</td>\s*<td[^>]*>\s*Rs\.?\s*([\d.-]+)', html, re.IGNORECASE | re.DOTALL)
-    if not m:
-        m = re.search(r'EPS[^<]*</th>\s*<td[^>]*>\s*Rs\.?\s*([\d.-]+)', html, re.IGNORECASE | re.DOTALL)
-    if not m:
-        m = re.search(r'EPS.*?(\d+\.?\d*)', html, re.IGNORECASE)
-    if m:
-        try:
-            result["eps"] = float(m.group(1))
-        except ValueError:
-            pass
+    # Sector — search all text
+    for cell in soup.find_all(["td", "th", "span", "div"]):
+        text = cell.get_text(strip=True)
+        if "sector" in text.lower() and ":" in text:
+            val = text.split(":", 1)[1].strip()
+            if val and len(val) < 60:
+                result["sector"] = val
+                break
+    for div in soup.find_all("div"):
+        txt = div.get_text(strip=True)
+        if txt and "sector" in txt.lower() and len(txt) < 100:
+            m = re.search(r'"sector"\s*:\s*"([^"]+)"', txt)
+            if m:
+                result["sector"] = m.group(1)
+
+    # EPS
+    eps_raw = _cell_for_header("EPS") or _cell_for_header("Earning Per Share") or _cell_for_header("Earnings Per Share")
+    if eps_raw:
+        num = _extract_number(eps_raw)
+        if num is not None:
+            result["eps"] = num
 
     # PE Ratio
-    m = re.search(r'PE\s*Ratio[^<]*</th>\s*<td[^>]*>\s*([\d.]+)', html, re.IGNORECASE | re.DOTALL)
-    if not m:
-        m = re.search(r'PE\s*Ratio[^:]*:\s*([\d.]+)', html, re.IGNORECASE)
-    if m:
-        try:
-            result["pe"] = float(m.group(1))
-        except ValueError:
-            pass
+    pe_raw = _cell_for_header("PE Ratio") or _cell_for_header("P/E") or _cell_for_header("Price to Earning")
+    if pe_raw:
+        num = _extract_number(pe_raw)
+        if num is not None:
+            result["pe"] = num
 
     # Book Value
-    m = re.search(r'Book\s*Value[^<]*</th>\s*<td[^>]*>\s*Rs\.?\s*([\d.]+)', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        try:
-            result["book_value"] = float(m.group(1))
-        except ValueError:
-            pass
+    bv_raw = _cell_for_header("Book Value") or _cell_for_header("BookValue")
+    if bv_raw:
+        num = _extract_number(bv_raw)
+        if num is not None:
+            result["book_value"] = num
 
     # ROE
-    m = re.search(r'ROE[^<]*</th>\s*<td[^>]*>\s*([\d.-]+)', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        try:
-            result["roe"] = float(m.group(1))
-        except ValueError:
-            pass
+    roe_raw = _cell_for_header("ROE") or _cell_for_header("Return on Equity")
+    if roe_raw:
+        num = _extract_number(roe_raw)
+        if num is not None:
+            result["roe"] = num
 
     # Market Cap
-    m = re.search(r'Market\s*Cap[^<]*</th>\s*<td[^>]*>\s*([\d.]+)', html, re.IGNORECASE | re.DOTALL)
-    if m:
-        try:
-            result["market_cap"] = float(m.group(1))
-        except ValueError:
-            pass
+    mc_raw = _cell_for_header("Market Cap") or _cell_for_header("MarketCap")
+    if mc_raw:
+        num = _extract_number(mc_raw)
+        if num is not None:
+            result["market_cap"] = num
 
-    logger.debug(f"Parsed fundamentals: {result}")
+    logger.debug(f"Parsed fundamentals ({len(result)} fields): {result}")
     return result
 
 
