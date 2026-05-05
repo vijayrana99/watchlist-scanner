@@ -8,7 +8,9 @@ Rules:
 """
 
 import json
+import re
 from datetime import datetime
+from html import escape as html_escape
 from pathlib import Path
 
 from rich.console import Console
@@ -32,10 +34,13 @@ def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct) -> None
         nepse_change_pct: NEPSE percent change today (or None).
     """
     date_str = watchlist_data.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
+        date_str = datetime.now().strftime("%Y-%m-%d")
 
     index_str = ""
     if nepse_index is not None:
-        arrow = "UP" if (nepse_change_pct or 0) >= 0 else "DOWN"
+        change = nepse_change_pct if nepse_change_pct is not None else 0
+        arrow = "UP" if change >= 0 else "DOWN"
         index_str = f"  |  NEPSE {arrow} {nepse_change_pct:+.2f}%"
 
     console.print()
@@ -132,6 +137,8 @@ def save_output(watchlist_data: dict, session_data: dict) -> dict:
         Dict of {"json": Path, "html": Path}
     """
     date_str = watchlist_data.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
+        date_str = datetime.now().strftime("%Y-%m-%d")
     json_path = config.OUTPUT_DIR / f"watchlist_{date_str}.json"
     html_path = config.OUTPUT_DIR / f"watchlist_{date_str}.html"
 
@@ -152,7 +159,7 @@ def _build_html(data: dict, date_str: str) -> str:
     def table_rows(items: list) -> str:
         if not items:
             return (
-                "<tr><td colspan='7' style='text-align:center;color:#888'>"
+                "<tr><td colspan='8' style='text-align:center;color:#888'>"
                 "No data</td></tr>"
             )
         out = ""
@@ -161,14 +168,14 @@ def _build_html(data: dict, date_str: str) -> str:
             flags = ", ".join(item.get("risk_flags") or []) or "-"
             out += (
                 f"<tr>"
-                f"<td>{item.get('rank','')}</td>"
-                f"<td><b>{item.get('symbol','')}</b></td>"
-                f"<td>{item.get('ltp') or '-'}</td>"
-                f"<td>{item.get('confidence','')}</td>"
-                f"<td>{item.get('signal_trend','')}</td>"
-                f"<td>{brokers}</td>"
-                f"<td>{item.get('reason','')}</td>"
-                f"<td>{flags}</td>"
+                f"<td>{html_escape(str(item.get('rank','')))}</td>"
+                f"<td><b>{html_escape(str(item.get('symbol','')))}</b></td>"
+                f"<td>{html_escape(str(item.get('ltp') or '-'))}</td>"
+                f"<td>{html_escape(str(item.get('confidence','')))}</td>"
+                f"<td>{html_escape(str(item.get('signal_trend','')))}</td>"
+                f"<td>{html_escape(str(brokers))}</td>"
+                f"<td>{html_escape(str(item.get('reason','')))}</td>"
+                f"<td>{html_escape(str(flags))}</td>"
                 f"</tr>"
             )
         return out
@@ -177,7 +184,8 @@ def _build_html(data: dict, date_str: str) -> str:
     for c in data.get("caution_stocks", []):
         if isinstance(c, dict):
             caution_html += (
-                f"<li><b>{c.get('symbol','')}</b>: {c.get('reason','')}</li>"
+                f"<li><b>{html_escape(str(c.get('symbol','')))}</b>: "
+                f"{html_escape(str(c.get('reason','')))}</li>"
             )
 
     th = (
@@ -190,7 +198,7 @@ def _build_html(data: dict, date_str: str) -> str:
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>NEPSE Intelligence - {date_str}</title>
+<title>NEPSE Intelligence - {html_escape(date_str)}</title>
 <style>
 body{{font-family:Arial,sans-serif;background:#1a1a2e;color:#eee;margin:0;padding:20px}}
 h1{{color:#4fc3f7;border-bottom:2px solid #4fc3f7;padding-bottom:8px}}
@@ -206,8 +214,8 @@ ul{{color:#fff176}}
 </head>
 <body>
 <h1>NEPSE Intelligence Platform - {date_str}</h1>
-<p class="note">{data.get('market_summary','')}</p>
-<p class="note">{data.get('sector_note','')}</p>
+<p class="note">{html_escape(str(data.get('market_summary','')))}</p>
+<p class="note">{html_escape(str(data.get('sector_note','')))}</p>
 <h2 class="green">BUY Watchlist</h2>
 <table><thead><tr>{th}</tr></thead>
 <tbody>{table_rows(data.get('buy_watchlist',[]))}</tbody></table>

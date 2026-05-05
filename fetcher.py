@@ -128,7 +128,11 @@ def _load_cookies() -> dict[str, str]:
     with open(config.SESSION_FILE, "r") as f:
         cookies_list = json.load(f)
 
-    return {cookie["name"]: cookie["value"] for cookie in cookies_list}
+    return {
+        cookie["name"]: cookie["value"]
+        for cookie in cookies_list
+        if isinstance(cookie, dict) and "name" in cookie and "value" in cookie
+    }
 
 
 def _load_fsk_from_cookies() -> str:
@@ -140,24 +144,15 @@ def _load_fsk_from_cookies() -> str:
     try:
         cookies = _load_cookies()
         return cookies.get("fsk", "")
-    except (FileNotFoundError, json.JSONDecodeError):
+    except FileNotFoundError:
+        logger.warning("session.json not found when loading FSK token")
+        return ""
+    except json.JSONDecodeError:
+        logger.warning("session.json is corrupted, cannot load FSK token")
         return ""
 
 
-def _load_fsk_from_cookies() -> str:
-    """
-    Extracts the 'fsk' cookie value from session.json.
-    The fsk token is set by NepseAlpha after login and is required
-    as a query parameter for httpx/APIRequestContext API calls.
-    """
-    try:
-        cookies = _load_cookies()
-        return cookies.get("fsk", "")
-    except (FileNotFoundError, json.JSONDecodeError):
-        return ""
-
-
-async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] = None) -> tuple[int, Any]:
+async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] | None = None, _cf_retries: int = 0) -> tuple[int, Any]:
     """
     Uses the authenticated page's native fetch.
 
@@ -197,19 +192,23 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
 
     # Cloudflare detection in browser fetch
     if "<title>Just a moment...</title>" in result["text"] or "cf-browser-verification" in result["text"]:
+        if _cf_retries >= 2:
+            raise Exception(f"Cloudflare challenge not resolved after {_cf_retries} retries for {path}")
         logger.warning(f"Cloudflare detected during fetch of {path}. Reloading page...")
         from login import wait_for_cloudflare
         # Reload the current page to trigger CF challenge resolution
         await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
-        await wait_for_cloudflare(_BROWSER_PAGE)
+        resolved = await wait_for_cloudflare(_BROWSER_PAGE)
+        if not resolved:
+            raise Exception(f"Cloudflare challenge timed out for {path}")
         # Retry once after waiting
         logger.info(f"Retrying fetch of {path} after Cloudflare wait...")
-        return await _get_with_browser_page(path, params, headers)
+        return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
 
     return result["status"], result["text"]
 
 
-async def _get(path: str, params: dict[str, str], headers: dict[str, str] = None) -> Any:
+async def _get(path: str, params: dict[str, str], headers: dict[str, str] | None = None) -> Any:
     """
     Makes a GET request to the NepseAlpha API with retry logic.
 

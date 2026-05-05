@@ -874,13 +874,15 @@ async def main() -> None:
         try:
             # Navigate to the tearsheet page first to establish session for this endpoint
             await browser_page.goto(
-                f"https://nepsealpha.com/sastoshare/tearsheet/{sym}",
+                config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
                 wait_until="domcontentloaded",
                 timeout=30000,
             )
             # Wait for Cloudflare challenge to resolve if present on the tearsheet page
-            await login.wait_for_cloudflare(browser_page)
-            await asyncio.sleep(1.5)
+            cf_resolved = await login.wait_for_cloudflare(browser_page)
+            if not cf_resolved:
+                logger.warning(f"Cloudflare challenge not resolved after navigating to tearsheet for {sym}")
+            await fetcher.human_delay(1.0, 2.5)
 
             fund_data = await fetcher.fetch_stock_fundamentals(sym)
             if fund_data:

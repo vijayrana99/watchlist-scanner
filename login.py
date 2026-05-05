@@ -41,9 +41,8 @@ async def wait_for_cloudflare(page: Page, timeout_ms: int = 30000) -> bool:
             logger.warning("Cloudflare challenge did not resolve within timeout.")
             return False
     except Exception as e:
-        logger.debug(f"Error while checking for Cloudflare: {e}")
-    
-    return True # Assume no challenge or already resolved
+        logger.warning(f"Error while checking for Cloudflare: {e}")
+        return False
 
 
 async def ensure_authenticated(context: BrowserContext, page: Page) -> bool:

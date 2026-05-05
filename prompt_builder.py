@@ -79,7 +79,7 @@ SYSTEM_PROMPT = (
     "  book_value: book value per share (null if unavailable)\n"
     "  roe: return on equity percent (null if unavailable)\n"
     "  market_cap: market capitalisation (null if unavailable)\n"
-    "  dividend_history: fiscal_year:bonus: cash:total, semicolon-separated per year\n"
+    "  dividend_history: fiscal_year:bonus:cash:total, semicolon-separated per year\n"
     "  promoter_lock: promoter lock-in end date (YYYY-MM-DD) if stock is locked\n"
     "  holding_changes: dealer holding changes (B{id}:+{gain}|B{id}:{loss})\n"
     "  events: upcoming corporate events or dates\n"
@@ -93,44 +93,8 @@ SYSTEM_PROMPT = (
     "  score_breakdown: individual scoring components (rule=points, comma-separated)\n\n"
     "SELL CANDIDATES SUMMARY COLUMNS:\n"
     "  dist_today/dist_1w/dist_2w: presence flags (1 = has distribution data)\n"
-    "  seller_count_today: number of distinct brokers selling today\n\n"
-    "COLUMN DESCRIPTIONS (accumulation_candidates table):\n"
-    "  symbol: stock ticker\n"
-    "  score: pre-filter score (higher = stronger buy signal)\n"
-    "  sector: industry sector (e.g., Commercial Bank, Hydro Power)\n"
-    "  ltp: last traded price (NPR)\n"
-    "  chg_pct: daily change percent (may be empty if unavailable)\n"
-    "  volume: trading volume (may be empty if unavailable)\n"
-    "  buyer_count_today: number of distinct brokers buying today\n"
-    "  accum_today: broker accumulation today (broker_id:qty:percent, comma-separated)\n"
-    "  accum_1w: broker accumulation over 1 week (same format)\n"
-    "  accum_2w: broker accumulation over 2 weeks (same format)\n"
-    "  top_volume: 1 if stock is in top volume list, else 0\n"
-    "  top_gainer: 1 if stock is a top gainer, else 0\n"
-    "  prev_session: 1 if stock appeared in previous session, else 0\n"
-    "  sessions_5: number of sessions this stock appeared in last 5 (0-5)\n"
-    "  dist_52w_high_pct: percent below 52-week high (null if unavailable)\n"
-    "  eps: earnings per share (null if unavailable)\n"
-    "  pe: price-to-earnings ratio (null if unavailable)\n"
-    "  book_value: book value per share (null if unavailable)\n"
-    "  roe: return on equity percent (null if unavailable)\n"
-    "  market_cap: market capitalisation (null if unavailable)\n"
-    "  dividend_history: fiscal_year:bonus: cash:total, semicolon-separated per year\n"
-    "  promoter_lock: promoter lock-in end date (YYYY-MM-DD) if stock is locked\n"
-    "  holding_changes: dealer holding changes (B{id}:+{gain}|B{id}:{loss})\n"
-    "  events: upcoming corporate events or dates\n"
-    "  financial_highlights: key financial metrics (Particular=Value(FiscalYear))\n"
-    "  today_return: percent return today\n"
-    "  1w_return: percent return over 1 week\n"
-    "  1m_return: percent return over 1 month\n"
-    "  3m_return: percent return over 3 months\n"
-    "  6m_return: percent return over 6 months\n"
-    "  1y_return: percent return over 1 year\n"
-    "  score_breakdown: individual scoring components (rule=points, comma-separated)\n\n"
-    "SELL CANDIDATES SUMMARY COLUMNS:\n"
-    "  dist_today/dist_1w/dist_2w: presence flags (1 = has distribution data)\n"
-    "  seller_count_today: number of distinct brokers selling today\n\n"
-    "OUTPUT FORMAT:\n"
+"  seller_count_today: number of distinct brokers selling today\n\n"
+     "OUTPUT FORMAT:\n"
     "Return ONLY valid JSON. No preamble, no markdown fences, no text outside the JSON.\n"
     "The response must start with { and end with }.\n\n"
     "REQUIRED SCHEMA:\n"
@@ -319,7 +283,7 @@ def build_payload(
                     format_value(entry.get("total")),
                 ])
             )
-        return ",".join(items)
+        return ";".join(items)
 
     def format_dealer_changes(sym: str) -> str:
         """Formats top-5 rises and top-5 falls as 'B{id}:+qty,...|B{id}:-qty,...'."""
@@ -327,15 +291,19 @@ def build_payload(
         if not data:
             return ""
         rise_parts = [
-            f"B{e.get('broker')}:+{e.get('value')}"
+            f"B{e.get('broker', '?')}:+{e.get('value', 0)}"
             for e in data["rises"]
         ]
         fall_parts = [
-            f"B{e.get('broker')}:{e.get('value')}"
+            f"B{e.get('broker', '?')}:{e.get('value', 0)}"
             for e in data["falls"]
         ]
-        parts = rise_parts + fall_parts
-        return ",".join(parts)
+        groups = []
+        if rise_parts:
+            groups.append(",".join(rise_parts))
+        if fall_parts:
+            groups.append(",".join(fall_parts))
+        return "|".join(groups)
 
     def format_breakdown(score: StockScore) -> str:
         return ",".join(
