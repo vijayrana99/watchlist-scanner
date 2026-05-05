@@ -11,10 +11,35 @@ import config
 import logger
 
 
+async def _click_turnstile_checkbox(page: Page) -> bool:
+    """
+    Attempts to find and click a Cloudflare Turnstile checkbox inside an iframe.
+    Returns True if a checkbox was found and clicked.
+    """
+    turnstile_selectors = [
+        "iframe[src*='challenges.cloudflare.com']",
+        "iframe[src*='turnstile']",
+        ".cf-turnstile iframe",
+        "#cf-content iframe",
+    ]
+    for selector in turnstile_selectors:
+        try:
+            frame_locator = page.frame_locator(selector)
+            checkbox = frame_locator.locator("input[type='checkbox']")
+            if await checkbox.count() > 0:
+                await checkbox.first.click(timeout=5000)
+                logger.info(f"Clicked Turnstile checkbox via {selector}")
+                return True
+        except Exception:
+            pass
+    return False
+
+
 async def wait_for_cloudflare(page: Page, timeout_ms: int = 30000) -> bool:
     """
-    Detects if the page is currently showing a Cloudflare challenge
-    and waits for it to resolve.
+    Detects if the page is currently showing a Cloudflare challenge,
+    attempts to click the Turnstile checkbox if present, and waits for
+    the challenge to resolve.
 
     Uses a fast-path: if no CF indicators are present on first check,
     returns True immediately without entering the polling loop.
@@ -24,12 +49,13 @@ async def wait_for_cloudflare(page: Page, timeout_ms: int = 30000) -> bool:
         title = await page.title()
         has_cf_element = await page.query_selector("#cf-content")
 
-        # Fast-path: no CF challenge detected at all
         if not any(ct in title for ct in cloudflare_titles) and not has_cf_element:
+            await _click_turnstile_checkbox(page)
             return True
 
-        # CF actually detected — poll until resolved
-        logger.info("Cloudflare challenge detected. Waiting for resolution...")
+        logger.info("Cloudflare challenge detected. Attempting to resolve...")
+        await _click_turnstile_checkbox(page)
+
         start = asyncio.get_event_loop().time()
         timeout = timeout_ms / 1000
         while (asyncio.get_event_loop().time() - start) < timeout:
@@ -37,16 +63,57 @@ async def wait_for_cloudflare(page: Page, timeout_ms: int = 30000) -> bool:
                 title = await page.title()
                 has_cf = await page.query_selector("#cf-content")
                 if not any(ct in title for ct in cloudflare_titles) and not has_cf:
-                    logger.info("Cloudflare challenge resolved \u2713")
+                    logger.info("Cloudflare challenge resolved ✓")
                     return True
+                await _click_turnstile_checkbox(page)
             except Exception:
                 pass
-            await asyncio.sleep(1)
+            await asyncio.sleep(2)
 
         logger.warning("Cloudflare challenge did not resolve within timeout.")
         return False
     except Exception as e:
         logger.warning(f"Error while checking for Cloudflare: {e}")
+        return False
+
+
+async def verify_page_loaded(page: Page, expected_path_fragment: str = "") -> bool:
+    """
+    Verifies the current page actually loaded its content (not redirected
+    to login or blocked by Cloudflare).
+
+    Checks:
+    1. URL should not redirect to /login
+    2. Title should not contain login or CF challenge keywords
+    3. If expected_path_fragment is given, URL should contain it
+
+    Returns True if the page appears to have loaded correctly.
+    """
+    try:
+        url = page.url
+        title = await page.title()
+
+        if "/login" in url:
+            logger.warning(f"Page redirected to login: {url}")
+            return False
+
+        login_keywords = ["login", "sign in", "secure account access"]
+        if any(kw in title.lower() for kw in login_keywords):
+            logger.warning(f"Page title indicates login page: {title}")
+            return False
+
+        cf_keywords = ["just a moment", "checking your browser", "verify you are human"]
+        if any(kw in title.lower() for kw in cf_keywords):
+            logger.warning(f"Page title indicates Cloudflare challenge: {title}")
+            return False
+
+        if expected_path_fragment and expected_path_fragment not in url:
+            logger.warning(f"Page URL does not contain '{expected_path_fragment}': {url}")
+            return False
+
+        return True
+    except Exception as e:
+        logger.warning(f"Error verifying page load: {e}")
         return False
 
 

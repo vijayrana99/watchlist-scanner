@@ -878,9 +878,15 @@ async def main() -> None:
                 wait_until="domcontentloaded",
                 timeout=30000,
             )
-            # Wait for CF on the tearsheet page; proceed even if it times out
+            # Wait for CF on the tearsheet page; click Turnstile if present
             await login.wait_for_cloudflare(browser_page, timeout_ms=15000)
             await asyncio.sleep(1)
+
+            # Verify the tearsheet page actually loaded (not login redirect or CF block)
+            if not await login.verify_page_loaded(browser_page, expected_path_fragment=f"/tearsheet/{sym}"):
+                logger.warning(f"Tearsheet page did not load correctly for {sym} — skipping fundamentals")
+                return
+
             await fetcher.human_delay(1.0, 2.5)
 
             fund_data = await fetcher.fetch_stock_fundamentals(sym)

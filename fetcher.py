@@ -194,13 +194,16 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
     if "<title>Just a moment...</title>" in result["text"] or "cf-browser-verification" in result["text"]:
         if _cf_retries >= 2:
             raise Exception(f"Cloudflare challenge not resolved after {_cf_retries} retries for {path}")
-        logger.warning(f"Cloudflare detected during fetch of {path}. Reloading page...")
-        # Reload the page to trigger CF challenge resolution
+        logger.warning(f"Cloudflare detected during fetch of {path}. Attempting resolution...")
         try:
             await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
         except Exception as e:
             logger.warning(f"Page reload failed for {path}: {e} — sleeping instead")
             await asyncio.sleep(10)
+        # Try clicking Turnstile checkbox if present after reload
+        from login import _click_turnstile_checkbox
+        await _click_turnstile_checkbox(_BROWSER_PAGE)
+        await asyncio.sleep(3)
         # Retry after reload/sleep
         logger.info(f"Retrying fetch of {path} after Cloudflare wait...")
         return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
