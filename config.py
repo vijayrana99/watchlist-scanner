@@ -50,6 +50,8 @@ ENDPOINT_FINANCIALS_MENU = "/ajax/financials-menu"
 ENDPOINT_PRICE_SUMMARY = "/sastoshare/tearsheet/filter/price-summary"
 ENDPOINT_PRICE_PERFORMANCE = "/sastoshare/tearsheet/filter/price-performance"
 ENDPOINT_UPCOMING_EVENTS = None
+ENDPOINT_SECTOR_GROWTH = "/sastoshare/tearsheet/filter/growth"
+ENDPOINT_TEARSHEET = "/sastoshare/tearsheet"
 
 CONFIRMED_RANGES = ["today", "1_week", "2_week"]
 BROKER_HOLDING_RANGES = ["today", "week", "month", "3_month", "1_year"]
@@ -65,15 +67,17 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
 )
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
-OPENAI_MAX_TOKENS = int(os.getenv("OPENAI_MAX_TOKENS", "4000"))
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "minimax/minimax-m2.5:free")
+OPENROUTER_MAX_TOKENS = int(os.getenv("OPENROUTER_MAX_TOKENS", "8000"))
+OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 
 PRE_FILTER_TOP_N = int(os.getenv("PRE_FILTER_TOP_N", "30"))
 WATCHLIST_SIZE = int(os.getenv("WATCHLIST_SIZE", "20"))
 BROKER_HOLDINGS_MAX_SYMBOLS = int(os.getenv("BROKER_HOLDINGS_MAX_SYMBOLS", "10"))
 HISTORY_SESSIONS = 5
 SESSION_RETENTION_DAYS = int(os.getenv("SESSION_RETENTION_DAYS", "90"))
+CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "8"))
 
 API_HEADERS = {
     "Accept": "application/json, text/plain, */*",
@@ -105,7 +109,7 @@ def validate_config() -> None:
         "NEPSE_EMAIL": EMAIL,
         "NEPSE_PASSWORD": PASSWORD,
         "SASTOSHARE_FSK": FSK,
-        "OPENAI_API_KEY": OPENAI_API_KEY,
+        "OPENROUTER_API_KEY": OPENROUTER_API_KEY,
     }
     missing = [name for name, value in required.items() if not value]
     if missing:

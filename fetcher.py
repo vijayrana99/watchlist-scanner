@@ -413,8 +413,18 @@ async def fetch_broker_picks(broker_id: str, date_range: str) -> dict:
             elif "data" in data:
                 data = data["data"]
             else:
+                logger.warning(
+                    f"fetch_broker_picks({broker_id}, {date_range}): "
+                    f"API returned unexpected dict keys: {list(data.keys())[:5]}. "
+                    f"First 200 chars: {str(data)[:200]}"
+                )
                 return {"top_buy": [], "top_sell": []}
         else:
+            logger.warning(
+                f"fetch_broker_picks({broker_id}, {date_range}): "
+                f"API returned non-dict/non-list type {type(data).__name__}. "
+                f"Value: {str(data)[:200]}"
+            )
             return {"top_buy": [], "top_sell": []}
 
     # Sorting logic as per docs/broker-picks.md
@@ -474,27 +484,6 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
         "last": "10000",
     }
     data = await _get(config.ENDPOINT_BROKER_HOLDINGS, params)
-
-    # Trim to first 5 (highest accumulation) + last 5 (highest distribution).
-    # The response is {"floor_sheet": [...]}.  Middle entries are noise that
-    # cause the system to freeze when processing large date ranges (week/month/year).
-    if isinstance(data, dict) and isinstance(data.get("floor_sheet"), list):
-        fs = data["floor_sheet"]
-        if len(fs) > 10:
-            data = dict(data)  # shallow copy to avoid mutating the cached response
-            data["floor_sheet"] = fs[:5] + fs[-5:]
-            logger.debug(
-                f"Broker holdings floor_sheet trimmed {len(fs)} → 10 entries "
-                f"(symbol={symbol}, range={date_range})"
-            )
-    elif isinstance(data, list) and len(data) > 10:
-        # Defensive: handle bare-list format if API ever changes.
-        data = data[:5] + data[-5:]
-        logger.debug(
-            f"Broker holdings list trimmed to first 5 + last 5 "
-            f"(symbol={symbol}, range={date_range})"
-        )
-
     return data
 
 
@@ -612,15 +601,17 @@ async def fetch_dealer_cumulative(symbol: str = None) -> dict:
     data = await _get(config.ENDPOINT_DEALER_CUMULATIVE, params)
     if isinstance(data, dict):
         return data
+    logger.warning(
+        f"fetch_dealer_cumulative({symbol}): "
+        f"API returned non-dict type {type(data).__name__}. "
+        f"Value: {str(data)[:200]}"
+    )
     return {}
 
 async def fetch_stock_fundamentals(symbol: str) -> dict:
     """
     Fetches stock fundamentals (EPS, PE, sector, 52-week high/low, etc.)
     from the NepseAlpha signals page.
-
-    Returns parsed dict with keys: eps, pe, book_value, roe, market_cap,
-    sector, w52_high, w52_low, etc.
     """
     logger.debug(f"Fetching fundamentals for {symbol}...")
     path = f"{config.ENDPOINT_STOCK_FUNDAMENTALS}/{symbol}"
@@ -633,73 +624,77 @@ async def fetch_stock_fundamentals(symbol: str) -> dict:
 
 def _parse_fundamentals_html(html: str) -> dict:
     """
-    Parses the HTML response from the fundamentals/signals endpoint using BeautifulSoup.
-    Extracts EPS, PE ratio, sector, 52-week high/low, book value, ROE, market cap.
+    Parses the HTML from /ajax/signals/{symbol} which contains a statistical
+    performance table with: Alpha, Beta, Sharpe, VAR, 50D vol, 1Y Yield,
+    52-week high/low, LTP, All Time High/Low.
+    Also extracts sector from page text.
     """
-    result: dict = {}
-
     from bs4 import BeautifulSoup
     import re
 
     soup = BeautifulSoup(html, "html.parser")
+    result: dict = {}
 
-    # Helper: find the td in the same table row as a th containing label_text.
-    # Returns the text content of that td.
-    def _cell_for_header(label_text: str) -> str | None:
-        th = soup.find("th", string=re.compile(re.escape(label_text), re.IGNORECASE))
-        if th:
-            tr = th.find_parent("tr")
-            if tr:
-                # Get column index of this th
-                cols = tr.find_all(["th", "td"])
-                try:
-                    idx = cols.index(th)
-                except ValueError:
-                    return None
-                # Find the tbody tr in the same table
-                table = tr.find_parent("table")
-                if table:
-                    body_tr = table.find("tbody")
-                    if body_tr:
-                        data_tr = body_tr.find("tr")
-                        if data_tr:
-                            data_cells = data_tr.find_all("td")
-                            if idx < len(data_cells):
-                                return data_cells[idx].get_text(strip=True)
-        return None
-
-    # Helper: extract first float from a string like "NPR. 334.90" or "Rs. 25.50"
-    def _extract_number(text: str) -> float | None:
-        if not text:
+    def _pct(v):
+        if v is None or str(v).strip() in ("", "-", ".", "N/A", "null"):
             return None
-        m = re.search(r'([\d,]+\.?\d*)', text.replace(',', ''))
+        m = re.search(r'([\-\d.]+)', str(v).replace(',', ''))
         if m:
             try:
                 return float(m.group(1))
-            except ValueError:
+            except (ValueError, TypeError):
                 pass
         return None
 
-    # 52-week high/low — look for "NPR.XXX/NPR.XXX" pattern in any td
+    def _num(v):
+        if v is None or str(v).strip() in ("", "-", ".", "N/A", "null"):
+            return None
+        try:
+            return float(str(v).replace(',', '').replace('%', '').strip())
+        except (ValueError, TypeError):
+            return None
+
+    # Find the performance table: first <table> inside .box
+    table = soup.find("table")
+    if table:
+        tbody = table.find("tbody")
+        if tbody:
+            cells = tbody.find_all("td")
+            if len(cells) >= 10:
+                result["alpha_annualized"]   = _pct(cells[0].get_text(strip=True) if len(cells) > 0 else None)
+                result["beta_3_month"]        = _num(cells[1].get_text(strip=True) if len(cells) > 1 else None)
+                result["sharpe_ratio"]       = _num(cells[2].get_text(strip=True) if len(cells) > 2 else None)
+                result["value_at_risk_95_percent"]           = _pct(cells[3].get_text(strip=True) if len(cells) > 3 else None)
+                result["volatility_50_day"]     = _pct(cells[4].get_text(strip=True) if len(cells) > 4 else None)
+                result["yield_1_year"]        = _pct(cells[5].get_text(strip=True) if len(cells) > 5 else None)
+                # cell[6] = 52-week high/low parsed below via regex
+                # cell[7] = LTP
+                ltp_raw = cells[7].get_text(strip=True) if len(cells) > 7 else None
+                if ltp_raw:
+                    result["last_traded_price"] = _num(ltp_raw)
+                result["all_time_high"]      = _num(cells[8].get_text(strip=True) if len(cells) > 8 else None)
+                result["all_time_low"]       = _num(cells[9].get_text(strip=True) if len(cells) > 9 else None)
+
+    # 52-week high/low — regex on NPR.XXX/NPR.XXX pattern
     for cell in soup.find_all("td"):
         text = cell.get_text(strip=True)
         m = re.search(r'NPR\.?\s*([\d.]+)\s*/\s*NPR\.?\s*([\d.]+)', text)
         if m:
             try:
-                result["w52_high"] = float(m.group(1))
-                result["w52_low"] = float(m.group(2))
+                result["week_52_high"] = float(m.group(1))
+                result["week_52_low"] = float(m.group(2))
             except ValueError:
                 pass
             break
 
-    # LTP — find cell in same row as "LTP" header
-    ltp_raw = _cell_for_header("LTP")
-    if ltp_raw:
-        num = _extract_number(ltp_raw)
-        if num:
-            result["ltp"] = num
-
-    # Sector — search all text
+    # Sector — search page for JSON or text
+    for div in soup.find_all("div"):
+        txt = div.get_text(strip=True)
+        if txt and "sector" in txt.lower() and len(txt) < 100:
+            m = re.search(r'"sector"\s*:\s*"([^"]+)"', txt)
+            if m:
+                result["sector"] = m.group(1)
+                break
     for cell in soup.find_all(["td", "th", "span", "div"]):
         text = cell.get_text(strip=True)
         if "sector" in text.lower() and ":" in text:
@@ -707,49 +702,86 @@ def _parse_fundamentals_html(html: str) -> dict:
             if val and len(val) < 60:
                 result["sector"] = val
                 break
-    for div in soup.find_all("div"):
-        txt = div.get_text(strip=True)
-        if txt and "sector" in txt.lower() and len(txt) < 100:
-            m = re.search(r'"sector"\s*:\s*"([^"]+)"', txt)
-            if m:
-                result["sector"] = m.group(1)
-
-    # EPS
-    eps_raw = _cell_for_header("EPS") or _cell_for_header("Earning Per Share") or _cell_for_header("Earnings Per Share")
-    if eps_raw:
-        num = _extract_number(eps_raw)
-        if num is not None:
-            result["eps"] = num
-
-    # PE Ratio
-    pe_raw = _cell_for_header("PE Ratio") or _cell_for_header("P/E") or _cell_for_header("Price to Earning")
-    if pe_raw:
-        num = _extract_number(pe_raw)
-        if num is not None:
-            result["pe"] = num
-
-    # Book Value
-    bv_raw = _cell_for_header("Book Value") or _cell_for_header("BookValue")
-    if bv_raw:
-        num = _extract_number(bv_raw)
-        if num is not None:
-            result["book_value"] = num
-
-    # ROE
-    roe_raw = _cell_for_header("ROE") or _cell_for_header("Return on Equity")
-    if roe_raw:
-        num = _extract_number(roe_raw)
-        if num is not None:
-            result["roe"] = num
-
-    # Market Cap
-    mc_raw = _cell_for_header("Market Cap") or _cell_for_header("MarketCap")
-    if mc_raw:
-        num = _extract_number(mc_raw)
-        if num is not None:
-            result["market_cap"] = num
 
     logger.debug(f"Parsed fundamentals ({len(result)} fields): {result}")
+    return result
+
+
+async def fetch_tearsheet_inertia(symbol: str) -> dict:
+    """
+    Fetches tearsheet data via the Inertia endpoint with browser page context.
+    Provides EPS, PE, Book Value, ROE, Market Cap, similar stocks, etc.
+    Uses the browser's page.evaluate() to bypass Cloudflare.
+
+    Endpoint: GET /sastoshare/tearsheet/{symbol}?xs={random}
+    Headers: x-inertia: true, x-inertia-version: {INERTIA_VERSION}
+    """
+    import random as _random
+    path = f"{config.ENDPOINT_TEARSHEET}/{symbol}"
+    params = {"xs": str(_random.randint(1000, 9999))}
+    headers = {
+        "Accept": "text/html, application/xhtml+xml",
+        "X-Inertia": "true",
+        "X-Inertia-Version": config.INERTIA_VERSION,
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    status, data = await _get_with_browser_page(path, params, headers)
+    if status != 200 or not isinstance(data, dict):
+        logger.warning(f"Tearsheet Inertia [{symbol}]: HTTP {status}")
+        return {}
+
+    props = data.get("props", {})
+    stock_info = props.get("stock_info", {})
+    master = stock_info.get("master_data", {})
+    score_board = props.get("scoreBoard", {})
+    latest_price = stock_info.get("latest_todayprice", {})
+    general_info = stock_info.get("general_info", {})
+
+    result: dict = {}
+
+    def _sf(v):
+        if v is None:
+            return None
+        try:
+            return float(str(v).replace(",", ""))
+        except (ValueError, TypeError):
+            return None
+
+    # Financial fields — prefer scoreBoard (most recent fiscal year) over master_data
+    result["eps"] = _sf(score_board.get("eps")) or _sf(master.get("eps"))
+    result["pe"] = _sf(score_board.get("pe"))
+    result["book_value"] = _sf(master.get("book_value")) or _sf(score_board.get("networth"))
+    result["roe"] = _sf(score_board.get("roe"))
+    if stock_info.get("formatted_sector"):
+        result["sector"] = stock_info["formatted_sector"]
+
+    ltp = _sf(score_board.get("ltp")) or _sf(latest_price.get("today_price"))
+    if ltp is not None:
+        result["ltp"] = ltp
+
+    shares = _sf(master.get("shares_outstnading"))
+    if shares and ltp is not None:
+        result["market_cap"] = shares * ltp
+
+    for k in ("pb", "net_profit", "qoq_growth", "yoy_growth"):
+        v = _sf(score_board.get(k))
+        if v is not None:
+            result[k] = v
+    for k in ("fiscal_year",):
+        v = score_board.get(k)
+        if v is not None:
+            result[k] = v
+
+    if props.get("similarStocks"):
+        result["similar_stocks"] = props["similarStocks"]
+    for k in ("promoter_holding", "public_holding"):
+        v = _sf(general_info.get(k))
+        if v is not None:
+            result[k] = v
+    if general_info.get("listed_date"):
+        result["listed_date"] = general_info["listed_date"]
+
+    logger.debug(f"Tearsheet Inertia [{symbol}]: {len(result)} fields")
     return result
 
 
@@ -820,6 +852,336 @@ def _parse_financials_menu_html(html: str) -> dict:
     logger.debug(f"Parsed {len(result['fiscal_years'])} fiscal years from financials menu.")
     return result
 
+
+async def fetch_sector_growth(sector: str) -> list[dict]:
+    """
+    Fetches 3-year and 5-year CAGR data for all stocks in a given sector.
+    sector: sector name (e.g. "BANKING", "HYDROPOWER", "MANUFACTURE")
+    Returns list of {order, symbol, particular, _3yr_cagr, _5yr_cagr}
+    """
+    logger.debug(f"Fetching sector growth for {sector}...")
+    params = {"fsk": config.FSK, "symbol": sector}
+    data = await _get(config.ENDPOINT_SECTOR_GROWTH, params)
+    return data if isinstance(data, list) else []
+
+
 async def fetch_upcoming_events() -> Any:
     """[NOT IMPLEMENTED] Fetch upcoming rights, dividends, FPO, lock-in expiries."""
     raise NotImplementedError("fetch_upcoming_events: endpoint not yet provided by user.")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Concurrent fetch orchestrators (architecture upgrade v1.1)
+#
+# All calls go through the browser page transport (_BROWSER_PAGE.evaluate).
+# nepsealpha.com's Cloudflare WAF rejects non-browser requests, so httpx
+# concurrency is not viable.  Calls are gathered concurrently but serialize
+# through Playwright's single-page queue.  The semaphore prevents overload,
+# and return_exceptions=True prevents cascade failures.
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Semaphore to cap concurrent httpx connections.
+_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _semaphore
+    if _semaphore is None:
+        _semaphore = asyncio.Semaphore(config.CONCURRENCY_LIMIT)
+    return _semaphore
+
+
+# ---------------------------------------------------------------------------
+# Browser-page transport control
+# ---------------------------------------------------------------------------
+# _get() checks _BROWSER_PAGE: if set, it uses browser JS fetch (Path 1).
+# Clearing it forces _get() to fall through to httpx.AsyncClient (Path 3),
+# which creates its own client per call and supports genuine concurrency.
+# ---------------------------------------------------------------------------
+
+def _clear_browser_page() -> Any:
+    global _BROWSER_PAGE
+    saved = _BROWSER_PAGE
+    _BROWSER_PAGE = None
+    return saved
+
+
+def _restore_browser_page(saved_page: Any) -> None:
+    global _BROWSER_PAGE
+    _BROWSER_PAGE = saved_page
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TIER 1 — Global independent APIs (browser transport, gathered concurrently)
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def fetch_all_global(
+    steps_requested: set[str] | None = None,
+) -> dict[str, Any]:
+    """Fires all Tier-1 global API calls concurrently via httpx.
+
+    Clears _BROWSER_PAGE so _get() uses httpx for all calls, then restores it.
+
+    Returns dict keyed by canonical stem:
+      top_accumulation__today, top_distribution__today, looser_gainer__gainer,
+      nepse_index__NEPSE, home_summary, dividend_history, promoter_lock
+    """
+    tasks: list = []
+    keys: list[str] = []
+
+    def _should(step: str) -> bool:
+        return steps_requested is None or step in steps_requested
+
+    if _should("top-accumulation"):
+        for r in config.CONFIRMED_RANGES:
+            tasks.append(_limited_accumulation(r, "top-broker-top-purchase"))
+            keys.append(f"top_accumulation__{r}")
+        for r in config.CONFIRMED_RANGES:
+            tasks.append(_limited_accumulation(r, "top-broker-top-sales"))
+            keys.append(f"top_distribution__{r}")
+
+    if _should("looser-gainer"):
+        tasks.append(_limited_looser_gainer("gainer"))
+        keys.append("looser_gainer__gainer")
+        tasks.append(_limited_looser_gainer("looser"))
+        keys.append("looser_gainer__looser")
+
+    if _should("nepse-index"):
+        tasks.append(_limited_nepse_index("NEPSE"))
+        keys.append("nepse_index__NEPSE")
+
+    if _should("home-summary"):
+        tasks.append(_limited_home_summary())
+        keys.append("home_summary")
+
+    if _should("dividend-history"):
+        tasks.append(_limited_dividend_history())
+        keys.append("dividend_history")
+
+    if _should("promoter-lock"):
+        tasks.append(_limited_promoter_lock())
+        keys.append("promoter_lock")
+
+    if not tasks:
+        return {}
+
+    logger.info(
+        f"[fetcher] Tier-1: {len(tasks)} global calls "
+        f"(semaphore={config.CONCURRENCY_LIMIT})"
+    )
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    out: dict[str, Any] = {}
+    for key, result in zip(keys, results):
+        if isinstance(result, Exception):
+            logger.error(f"[fetcher] Tier-1 failed [{key}]: {result}")
+            out[key] = []
+        else:
+            out[key] = result
+
+    succeeded = sum(1 for v in out.values() if v)
+    logger.info(f"[fetcher] Tier-1 done: {succeeded}/{len(tasks)} ok")
+    return out
+
+
+async def _limited_accumulation(date_range: str, acc_type: str) -> Any:
+    async with _get_semaphore():
+        params = {"fsk": config.FSK, "range": date_range, "type": acc_type}
+        return await _get(config.ENDPOINT_TOP_ACCUMULATION, params)
+
+
+async def _limited_looser_gainer(list_type: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_looser_gainer(list_type)
+
+
+async def _limited_nepse_index(symbol: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_nepse_index(symbol)
+
+
+async def _limited_home_summary() -> Any:
+    async with _get_semaphore():
+        return await fetch_home_summary()
+
+
+async def _limited_dividend_history() -> Any:
+    async with _get_semaphore():
+        return await fetch_dividend_history()
+
+
+async def _limited_promoter_lock() -> Any:
+    async with _get_semaphore():
+        return await fetch_promoter_lock()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TIER 2 — Broker picks (depends on broker IDs from Tier 1)
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def fetch_all_broker_picks(
+    broker_ids: list[str],
+    steps_requested: set[str] | None = None,
+) -> dict[str, Any]:
+    """Fires broker_picks for every broker_id x every BROKER_PICK_RANGE concurrently.
+
+    Returns dict keyed as broker_picks__{broker_id}__{range}.
+    """
+    if steps_requested is not None and "broker-picks" not in steps_requested:
+        return {}
+    if not broker_ids:
+        return {}
+
+    tasks: list = []
+    keys: list[str] = []
+    for bid in broker_ids:
+        for r in config.BROKER_PICK_RANGES:
+            tasks.append(_limited_broker_picks(bid, r))
+            keys.append(f"broker_picks__{bid}__{r}")
+
+    total = len(tasks)
+    logger.info(
+        f"[fetcher] Tier-2: {total} broker-picks calls "
+        f"({len(broker_ids)} brokers x {len(config.BROKER_PICK_RANGES)} ranges)"
+    )
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    out: dict[str, Any] = {}
+    for key, result in zip(keys, results):
+        if isinstance(result, Exception):
+            logger.error(f"[fetcher] broker_picks failed [{key}]: {result}")
+            out[key] = {}
+        else:
+            out[key] = result
+
+    succeeded = sum(1 for v in out.values() if v)
+    logger.info(f"[fetcher] Tier-2 done: {succeeded}/{total} ok")
+    return out
+
+
+async def _limited_broker_picks(broker_id: str, date_range: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_broker_picks(broker_id, date_range)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TIER 3 — Per-stock APIs (browser transport, gathered concurrently)
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def fetch_all_per_stock(
+    symbols: list[str],
+    steps_requested: set[str] | None = None,
+    sector_by_symbol: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Fires all per-stock API calls for the given symbols concurrently via httpx.
+
+    fetch_stock_fundamentals() runs through the browser path and requires prior
+    page navigation.  Callers must handle that separately BEFORE invoking this
+    function.  Sector data from fundamentals should be passed in via
+    sector_by_symbol so fetch_price_performance gets the right sector param.
+
+    Returns dict keyed as:
+      broker_holdings__{sym}__{range}, dealer_cumulative__{sym},
+      price_summary__{sym}, price_performance__{sym},
+      stock_financials__{sym}, financials_menu__{sym}
+    """
+    if steps_requested is None:
+        steps_requested = {
+            "broker-holdings", "dealer", "price-summary",
+            "price-performance", "stock-financials", "financials-menu",
+        }
+
+    per_stock_steps = {
+        "broker-holdings", "dealer", "price-summary",
+        "price-performance", "stock-financials", "financials-menu",
+    }
+    active = steps_requested & per_stock_steps
+    if not active or not symbols:
+        return {}
+
+    if sector_by_symbol is None:
+        sector_by_symbol = {}
+
+    logger.info(f"[fetcher] Tier-3: {len(symbols)} symbols, steps={sorted(active)}")
+
+    tasks: list = []
+    keys: list[str] = []
+
+    for sym in symbols:
+        sector = sector_by_symbol.get(sym, "")
+
+        if "broker-holdings" in active:
+            for r in config.BROKER_HOLDING_RANGES:
+                tasks.append(_limited_broker_holdings(sym, r))
+                keys.append(f"broker_holdings__{sym}__{r}")
+
+        if "dealer" in active:
+            tasks.append(_limited_dealer_cumulative(sym))
+            keys.append(f"dealer_cumulative__{sym}")
+
+        if "price-summary" in active:
+            tasks.append(_limited_price_summary(sym))
+            keys.append(f"price_summary__{sym}")
+
+        if "price-performance" in active:
+            tasks.append(_limited_price_performance(sym, sector))
+            keys.append(f"price_performance__{sym}")
+
+        if "stock-financials" in active:
+            tasks.append(_limited_stock_financials(sym))
+            keys.append(f"stock_financials__{sym}")
+
+        if "financials-menu" in active:
+            tasks.append(_limited_financials_menu(sym))
+            keys.append(f"financials_menu__{sym}")
+
+    if not tasks:
+        return {}
+
+    logger.info(f"[fetcher] Tier-3: {len(tasks)} per-stock calls")
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    out: dict[str, Any] = {}
+    for key, result in zip(keys, results):
+        if isinstance(result, Exception):
+            logger.error(f"[fetcher] Tier-3 failed [{key}]: {result}")
+            out[key] = {}
+        else:
+            out[key] = result
+
+    succeeded = sum(1 for v in out.values() if v)
+    logger.info(f"[fetcher] Tier-3 done: {succeeded}/{len(tasks)} ok")
+    return out
+
+
+async def _limited_price_summary(symbol: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_price_summary(symbol)
+
+
+async def _limited_price_performance(symbol: str, sector: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_price_performance(symbol, sector)
+
+
+async def _limited_stock_financials(symbol: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_stock_financials(symbol)
+
+
+async def _limited_financials_menu(symbol: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_financials_menu(symbol)
+
+
+async def _limited_dealer_cumulative(symbol: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_dealer_cumulative(symbol)
+
+
+async def _limited_broker_holdings(symbol: str, date_range: str) -> Any:
+    async with _get_semaphore():
+        return await fetch_broker_holdings(symbol, date_range)

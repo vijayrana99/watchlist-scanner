@@ -1,14 +1,23 @@
 """
 login.py - Authentication for nepsealpha.com.
 Handles session restoration and fresh login flows.
+Uses playwright-stealth to bypass Cloudflare Turnstile challenges.
 """
 
 import asyncio
 import json
 from playwright.async_api import BrowserContext, Page
+from playwright_stealth import Stealth
 
 import config
 import logger
+
+_stealth = Stealth()
+
+
+async def apply_stealth(page: Page) -> None:
+    """Applies playwright-stealth evasion scripts to the page."""
+    await _stealth.apply_stealth_async(page)
 
 
 async def _click_turnstile_checkbox(page: Page) -> bool:

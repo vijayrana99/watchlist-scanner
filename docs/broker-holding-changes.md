@@ -1,26 +1,49 @@
-The quantity shown in the table represents the top five rises or falls in broker holding quantities for each stock in that row. For example (B21 20.10K). Here, B21 represents broker number 21, and 20.10K is the quantity by which the broker's holding has risen in the selected timeframe.
+# Broker Holdings — Implementation Notes
 
+## API Endpoint
+```
+GET /sastoshare/swing-traders/floor-sheet?fsk={token}&symbol={SYM}&selectedDateType={week|month|3_month|1_year}&last=10000
+```
 
-Response:
-{
-    "broker": "35",
-    "value": 4569
-}
+Ranges: `today`, `week`, `month`, `3_month`, `1_year`  
+Note: `week` = previous completed trading week, does NOT include today's trades.
 
-"broker" is the broker number. value is the number of quantity of that stock bought or sold. 
+## Output Files
 
-Request:
-curl 'https://nepsealpha.com/sastoshare/dealers/filter/cumulative?fsk=1777548101115' \
-  -H 'sec-ch-ua-full-version-list: "Google Chrome";v="147.0.7727.137", "Not.A/Brand";v="8.0.0.0", "Chromium";v="147.0.7727.137"' \
-  -H 'sec-ch-ua-platform: "Linux"' \
-  -H 'Referer: https://nepsealpha.com/sastoshare/dealers/cumulative' \
-  -H 'sec-ch-ua: "Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"' \
-  -H 'sec-ch-ua-bitness: "64"' \
-  -H 'sec-ch-ua-model: ""' \
-  -H 'sec-ch-ua-mobile: ?0' \
-  -H 'sec-ch-ua-arch: "x86"' \
-  -H 'X-Requested-With: XMLHttpRequest' \
-  -H 'sec-ch-ua-full-version: "147.0.7727.137"' \
-  -H 'Accept: application/json, text/plain, */*' \
-  -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36' \
-  -H 'sec-ch-ua-platform-version: ""'
+| File | Purpose |
+|------|---------|
+| `broker_holdings__{SYM}__{range}.json` | Raw API response, trimmed to 10 entries (for AI prompt) |
+| `broker_holdings_{SYM}_compact.json` | Full aggregation across all trades, sorted by hold_qty descending |
+
+## Compact Schema
+```json
+["broker", "buy_qty", "buy_avg", "sell_qty", "sell_avg", "hold_qty", "hold_avg", "gain_pct"]
+```
+
+## Calculation Formulas
+```
+hold_qty = buy_qty - sell_qty          (net positive holding)
+buy_avg  = buy_val / buy_qty           (weighted average buy price)
+sell_avg = sell_val / sell_qty         (weighted average sell price, or null)
+hold_avg = (buy_val - sell_val) / hold_qty
+gain_pct = (ltp - hold_avg) / hold_avg × 100
+```
+
+## Pipeline (Fixed May 2026)
+Previously, the raw API response was trimmed to first 5 + last 5 trades in `fetcher.py` BEFORE compaction. This meant the compact file was computed from only 10 of potentially thousands of trades, producing incorrect aggregates.
+
+**Fixed flow:**
+```
+API (full response)
+  → compile_broker_holdings(data_by_range=full)  [correct aggregation]
+  → trim_floor_sheet() → save raw JSON            [compact for AI]
+```
+
+### `compile_broker_holdings(data_by_range)`
+Accepts optional `data_by_range` parameter (dict of period → API response). When provided, uses the full API response directly instead of reading from saved trimmed files. Falls back to reading from disk when not provided (offline re-runs).
+
+### Cloudflare Turnstile Resolution
+Added `playwright-stealth` integration to bypass Cloudflare Turnstile challenges:
+- `login.py`: `apply_stealth(page)` applies anti-detection evasion
+- `run_analysis.py`: calls `apply_stealth()` after page creation
+- The SastoShare API works with `credentials: "same-origin"` browser fetch (no FSK param needed in page context)

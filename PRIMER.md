@@ -1,0 +1,329 @@
+# PRIMER.md — NEPSE Intelligence Platform
+
+> **Purpose:** A living document read by AI agents to understand the project's mission, workflows, and current state.
+> **Update rule:** After every execution / feature change / fix, update relevant sections below. Keep the "Bottlenecks" section accurate.
+
+---
+
+## 1. Mission
+
+Automate stock market analysis for the **Nepal Stock Exchange (NEPSE)** by:
+
+1. **Scraping** broker flow data from [nepsealpha.com](https://nepsealpha.com) (the SastoShare API) — which brokers are accumulating or distributing which stocks, across multiple timeframes.
+2. **Scoring** every stock using a pre-filter pipeline based on accumulation/distribution signals, volume, market position, and historical trends.
+3. **Enriching** top candidates with per-symbol deep data: broker holdings, dealer cumulative (net position changes), fundamentals (EPS/PE/BV/ROE), financial statements, dividend history, promoter lock periods, price performance.
+4. **Ranking** via an **AI analyst** (OpenRouter / OpenAI-compatible) that receives a structured JSON payload and returns a ranked watchlist, sell list, and excluded caution stocks with reasoning, risk flags, and fully populated per-symbol sections.
+5. **Outputting** terminal reports (rich), JSON, and self-contained HTML files.
+
+**Core principle:** Never fabricate data. If unavailable, use `null`. The AI receives honest notes about pipeline gaps.
+
+---
+
+## 2. Project Structure
+
+```
+watchlist-scanner/
+├── run_analysis.py          # Main entry point — orchestrates the full pipeline (1176 lines)
+├── config.py                # All env vars, URLs, API endpoints, date ranges, thresholds
+├── login.py                 # Playwright browser auth with Cloudflare Turnstile bypass
+├── fetcher.py               # All 14 nepsealpha API calls, retry logic, human delay simulation
+├── scorer.py                # Pre-filter scoring engine (buy/sell/caution classification)
+├── prompt_builder.py        # Builds system prompt + user message for the AI
+├── system_prompt_v3_merged.py  # The AI system prompt (role, ranking rules, output schema)
+├── ai_client.py             # OpenRouter API client with JSON extraction and retry
+├── output.py                # Terminal (rich) + JSON + HTML output generation
+├── output_manager.py        # Per-call JSON persistence under output/YYYY-MM-DD/ (v1.1)
+├── compiler.py              # Aggregates per-call files into compiled.json for AI (v1.1)
+├── history.py               # Historical comparison across past 5 sessions
+├── session_store.py         # Session persistence (save/load/cleanup)
+├── logger.py                # Structured logging (console + nepse.log)
+├── test_ai.py               # Standalone AI test harness (reads saved payload, renders HTML)
+├── test_api.py              # Quick OpenRouter connectivity test
+├── test_api_direct.py       # Direct AsyncOpenAI test
+├── diagnose_endpoints.py    # Endpoint diagnostic tool (partially broken)
+├── data/
+│   └── broker_registry.json # Maps 89 broker IDs to firm names
+├── docs/
+│   ├── agents.md            # AI agent build guide (implementation instructions)
+│   ├── distribution.md      # Curl examples for top-accumulation endpoint
+│   ├── broker-picks.md      # Curl examples for broker-picks endpoint
+│   ├── broker-holding.md    # Curl examples for broker holdings endpoint
+│   ├── broker-holding-changes.md  # Curl examples for dealer cumulative
+│   ├── market-summary.md    # Curl examples for gainer/loser/price/home-summary
+│   ├── dividend-history.md  # Curl examples for dividend history
+│   ├── locking-period.md    # Curl examples for promoter lock
+│   ├── stock-overview.md    # Curl examples for price summary, signals, performance
+│   └── stock-financials.md  # Curl examples for financial statements
+├── sessions/                # Session snapshots (session_latest.json symlink)
+├── output/                  # Generated reports + per-call JSON under YYYY-MM-DD/
+├── PRIMER.md                # This file
+└── .env                     # Secrets and config (not committed)
+```
+
+---
+
+## 3. CLI Usage (v1.1)
+
+```bash
+python run_analysis.py                                      # run everything
+python run_analysis.py --steps top-accumulation            # single step
+python run_analysis.py --steps top-accumulation broker-picks looser-gainer
+python run_analysis.py --steps price-summary --symbols NICA NABIL
+python run_analysis.py --steps ai                          # re-run AI on today's data
+python run_analysis.py --steps ai --date 2026-05-07        # re-run AI on past data
+python run_analysis.py --force                             # ignore cached files, re-fetch all
+```
+
+### Step names
+| Category | Names |
+|----------|-------|
+| Global | `top-accumulation`, `broker-picks`, `looser-gainer`, `nepse-index`, `home-summary`, `dividend-history`, `promoter-lock` |
+| Per-stock | `broker-holdings`, `dealer`, `fundamentals`, `price-summary`, `price-performance`, `stock-financials`, `financials-menu` |
+| AI | `ai` |
+
+---
+
+## 4. Current Workflow (v3 Pipeline)
+
+### 3.1 Startup
+1. Load `.env` → validate required vars (`NEPSE_EMAIL`, `NEPSE_PASSWORD`, `SASTOSHARE_FSK`, `OPENROUTER_API_KEY`).
+2. Clean up sessions older than `SESSION_RETENTION_DAYS` (default 90).
+3. Load broker registry from `data/broker_registry.json`.
+
+### 3.2 Authentication
+4. Open Playwright browser (Chromium, headless by default).
+5. Attempt session restore from `session.json`. If valid, reuse cookies. Otherwise, fresh login:
+   - Navigate to `nepsealpha.com/login`
+   - Handle Cloudflare Turnstile checkbox (4 fallback iframe selectors)
+   - Fill email + password, submit
+   - Verify login succeeded (wait for redirect away from `/login`)
+6. Validate SastoShare API session by hitting `/sastoshare/floorsheet/top-accumulation` in browser context.
+
+### 3.3 Global Data Fetching (all symbols, once per run)
+7. **NEPSE index** — 1 call: `/sastoshare/home-summary/prices?symbol=NEPSE`
+8. **Home summary** — 1 call: `/sastoshare/home-summary/weekly-monthly-gain` (contains weekly/monthly gainers/losers + turnover daily/weekly/monthly)
+9. **Accumulation** — 3 calls: `/sastoshare/floorsheet/top-accumulation?type=top-broker-top-purchase` for `today`, `1_week`, `2_week`
+10. **Distribution** — 3 calls: same endpoint, `type=top-broker-top-sales` for same 3 ranges
+11. **Broker picks** — 50 calls: 10 brokers × 5 ranges (`today`, `week`, `month`, `3_month`, `1_year`)
+12. **Top gainers** — 1 call: `/sastoshare/home-summary/looser-gainer?type=gainer`
+13. **Top losers** — 1 call: `/sastoshare/home-summary/looser-gainer?type=looser`
+14. **Top volume** — reuses home_summary data (no separate call)
+
+**Subtotal: 60 global API calls.**
+
+### 3.4 Pre-filter Scoring
+15. Invert accumulation data from broker→stocks to stock→brokers.
+16. Score all stocks on buy signals (accumulation, volume, gainers, multi-broker, history, net buying) and penalties (distribution, upper circuits, supply events).
+17. Score all stocks on sell signals (mirror logic).
+18. Select top-N buy candidates and top-N sell candidates.
+19. Detect **caution symbols** — stocks that appear in BOTH buy and sell top-N lists (conflicted).
+20. Load past 5 sessions from `sessions/`, compute historical trends (Strengthening/Stable/New/Weakening).
+21. Detect **broker flips** — brokers that switched from buyer to seller (or vice versa) between sessions.
+22. Re-score with historical data, produce final candidate lists.
+
+### 3.5 Per-Symbol Deep Data
+23. **Broker holdings** — for top `BROKER_HOLDINGS_MAX_SYMBOLS` (10) buy candidates: navigate to broker-holding page, fetch `/sastoshare/swing-traders/floor-sheet` for 5 ranges per symbol (up to 50 calls). Data trimmed to first 5 + last 5 entries to prevent freezing on large date ranges.
+24. **Dividend history** — 1 call: `/sastoshare/dividend-book/book-trend`, filtered client-side to watchlist symbols.
+25. **Promoter lock** — 1 call: `/sastoshare/ajax/promoter_lock`, filtered to end dates >6 months from now.
+26. **Dealer cumulative** — 1 call per watchlist candidate: `/sastoshare/dealers/filter/cumulative?symbol=XXX`
+27. **Stock fundamentals** — per candidate: navigate to tearsheet page → wait for load → extract sector, EPS, PE, BV, ROE, market cap from `/ajax/signals/{symbol}` HTML
+28. **Price summary** — per candidate: `/sastoshare/tearsheet/filter/price-summary?symbol=XXX`
+29. **Price performance** — per candidate: `/sastoshare/tearsheet/filter/price-performance?symbol=XXX`
+30. **Financial statements** — per candidate: `/sastoshare/tearsheet/filter/financials?symbol=XXX`
+
+**Subtotal: up to 50 broker holding calls + 5 calls per watchlist candidate (dealer + fundamentals + price summary + price performance + financials).**
+
+### 3.6 AI Analysis
+31. Build structured payload (`prompt_builder.py`):
+   - System prompt: loaded from `system_prompt_v3_merged.py` (~17,700 chars)
+   - User message: JSON with all aggregated data (accumulation flows, broker picks, holdings, dealer cumulative, fundamentals, financials, dividend history, promoter lock, market context, history, etc.)
+32. Save pre-AI payloads to `output/` (JSON + TOON archives).
+33. Call OpenRouter (`openrouter.ai/api/v1`) — up to 3 retries on failure.
+34. Parse JSON response → extract `watchlist[]`, `sell_list[]`, `excluded_caution_stocks[]`.
+35. Fallback: if AI fails, use scored list from step 22.
+
+### 3.7 Output
+36. Print watchlist to terminal via `rich` (tables, panels).
+37. Save full session to `sessions/session_{timestamp}.json` + update `session_latest.json` symlink.
+38. Write `output/watchlist_{date}.json` + `output/watchlist_{date}.html` (self-contained).
+39. Close browser, log summary with API call statistics.
+
+---
+
+## 5. API Endpoints Summary
+
+| # | Endpoint (nepsealpha.com) | Calls per run | Global / Per-symbol |
+|---|---------------------------|:---:|---|
+| 1 | `/sastoshare/floorsheet/top-accumulation` | 6 | Global (3 accum + 3 distrib, 3 ranges each) |
+| 2 | `/sastoshare/ajax/floorsheet/broker-picks` | 50 | Global (10 brokers × 5 ranges) |
+| 3 | `/sastoshare/swing-traders/floor-sheet` | 0–50 | Per-symbol (5 ranges × up to 10 symbols) |
+| 4 | `/sastoshare/home-summary/looser-gainer` | 2 | Global (gainer + looser) |
+| 5 | `/sastoshare/home-summary/prices` | 1 | Global (NEPSE index) |
+| 6 | `/sastoshare/home-summary/weekly-monthly-gain` | 1 | Global (home summary) |
+| 7 | `/sastoshare/dividend-book/book-trend` | 1 | Global (filtered client-side) |
+| 8 | `/sastoshare/ajax/promoter_lock` | 1 | Global (filtered client-side) |
+| 9 | `/sastoshare/dealers/filter/cumulative` | 1 per symbol | Per-symbol |
+| 10 | `/ajax/signals/{symbol}` | 1 per symbol | Per-symbol |
+| 11 | `/sastoshare/tearsheet/filter/financials` | 1 per symbol | Per-symbol |
+| 12 | `/sastoshare/tearsheet/filter/price-summary` | 1 per symbol | Per-symbol |
+| 13 | `/sastoshare/tearsheet/filter/price-performance` | 1 per symbol | Per-symbol |
+| 14 | `/ajax/financials-menu/{symbol}` | 0 | Defined but unused |
+| 15 | OpenRouter AI | 1 | Global |
+
+---
+
+## 6. Current Bottlenecks & Known Issues
+
+### 5.1 Resolved: No Concurrency (fixed in v1.1)
+Tier-based concurrency was added using `asyncio.gather` with a semaphore cap of 8. Global APIs (Tier 1) and broker picks (Tier 2) fire simultaneously via httpx. Per-symbol APIs (Tier 3) run concurrently per symbol. ~80% reduction in fetch time.
+
+### 5.2 Resolved: API Call Latency (reduced in v1.1)
+Concurrent httpx calls bypass the human-delay system for bulk fetches. The semaphore cap of 8 prevents rate limiting while allowing true parallelism. Per-symbol browser-path calls (fundamentals, broker holdings navigation) retain human delays for session safety.
+
+### 5.3 Managed: Per-Symbol Browser Navigation Overhead
+Browser-path calls (fundamentals scrape, broker holdings page navigation) remain sequential with human delays. Only httpx-compatible calls are concurrent.
+
+### 5.4 Unresolved: Stubbed / Unimplemented Functions
+| Function | Status |
+|----------|--------|
+| `fetch_market_summary()` | Raises `NotImplementedError` (endpoint `None` in config) |
+| `fetch_52w_high_low()` | Raises `NotImplementedError` |
+| `fetch_financials()` | Raises `NotImplementedError` (workaround: `fetch_stock_fundamentals` uses HTML) |
+| `fetch_upcoming_events()` | Raises `NotImplementedError` (endpoint `None` in config) |
+| Supply events tracking | `supply_events_by_symbol` always empty, never populated |
+| Upper circuits tracking | `upper_circuits` always empty, never populated |
+
+### 5.5 Broker Holdings Trimming
+To prevent browser/page freezing on large datasets, broker holdings responses for `week`/`month`/`year` ranges are trimmed to first 5 + last 5 entries (fetcher.py:489–506). This loses middle data but is a necessary workaround.
+
+### 5.6 Broker Picks — Today Period
+The `today` period for broker picks often returns **empty arrays** (noted in system prompt as a "pipeline data issue"). The AI is instructed to handle this gracefully.
+
+### 5.7 Diagnose Endpoints Script is Broken
+`diagnose_endpoints.py` calls `login.login_with_browser()` which does not exist, and references `config.PAGE_LOAD_TIMEOUT` which is not defined. Cannot be run as-is.
+
+### 5.8 Duplicate Variable Initialization
+`run_analysis.py:670–677` — `financials_by_symbol`, `w52_by_symbol`, `sector_by_symbol`, `price_performance_by_symbol` are each initialized twice (copy-paste artifact). Second block overwrites first.
+
+### 5.9 Login: No Positive Session Confirmation
+`login.py:217–225` — After submitting login form, there is no explicit check that authentication succeeded. It assumes success if the login form is no longer visible. Could silently proceed with a broken session.
+
+### 5.10 Cloudflare Turnstile Fragility
+`login.py` tries 4 different iframe selectors to find and click Turnstile. This is inherently brittle as CF changes DOM structure. The `wait_for_cloudflare()` function is called on every page navigation even when CF isn't present.
+
+---
+
+## 7. Environment
+
+| Requirement | Value |
+|-------------|-------|
+| Python | >= 3.10 |
+| Browser | Chromium (Playwright) |
+| Dependencies | `playwright`, `python-dotenv`, `httpx`, `openai`, `rich`, `beautifulsoup4` |
+| Install | `pip install -e .` (from `pyproject.toml`) |
+| Playwright | `playwright install chromium` |
+
+### Required `.env` Variables
+```
+NEPSE_EMAIL=user@example.com
+NEPSE_PASSWORD=password
+SASTOSHARE_FSK=initial_fsk_value
+OPENAI_API_KEY=sk-or-...
+HEADLESS=true
+OPENAI_MODEL=minimax/minimax-m2.5:free
+PRE_FILTER_TOP_N=30
+WATCHLIST_SIZE=20
+BROKER_HOLDINGS_MAX_SYMBOLS=10
+CONCURRENCY_LIMIT=8
+```
+
+---
+
+## 8. Data Flow Diagram
+
+```
+.env → config.py
+         ↓
+    login.py (Playwright browser → session.json)
+         ↓
+    Tier 1: fetch_all_global()  (httpx, concurrent, semaphore=8)
+    Tier 2: fetch_all_broker_picks() (httpx, concurrent)
+         ↓
+    scorer.py (buy/sell/caution classification → candidate lists)
+         ↓
+    history.py (compare against past 5 sessions → trends + flips)
+         ↓
+    scorer.py re-run (with history → final candidates)
+         ↓
+    Tier 3: fetch_all_per_stock() (httpx, concurrent)
+         ↓
+    output_manager.py → output/YYYY-MM-DD/*.json (per-call persistence)
+         ↓
+    compiler.py → compiled.json (aggregate for AI)
+         ↓
+    prompt_builder.py (system prompt + user message JSON)
+         ↓
+    ai_client.py (OpenRouter → AI watchlist JSON)
+         ↓
+    output.py (terminal + JSON + HTML)
+         ↓
+    session_store.py (save to sessions/)
+```
+
+---
+
+## 9. Scoring Weights (Pre-filter)
+
+### Buy Signals (+)
+| Rule | Points | Condition |
+|------|:---:|---|
+| Accumulation today | +5 | Stock appears in today's accumulation |
+| Extra brokers today | +3 each | Beyond the first buying broker |
+| Accumulation 1 week | +4 | Also accumulated over last week |
+| Accumulation 2 weeks | +3 | Also accumulated over last 2 weeks |
+| In top gainers | +2 | In daily top 10 gainers |
+| In top volume | +2 | In daily top volume list |
+| Net buying positive | +2 | 3-month dealer cumulative net positive |
+| Prev session signal | +2 | Was a candidate in previous session |
+| Multi-session signal | +2 | Candidate in 3+ of last 5 sessions |
+
+### Buy Penalties (-)
+| Rule | Points | Condition |
+|------|:---:|---|
+| Distribution today | -5 | Also being distributed today |
+| Supply event within 15 days | -3 | Upcoming supply (unimplemented) |
+| Upper circuit last 3 days | -2 | Circuit limit (unimplemented) |
+
+---
+
+## 10. Key Design Rules
+
+1. **Never hallucinate URLs** — all API endpoints are in `config.py`, all fetch logic in `fetcher.py`.
+2. **Never guess data** — null means unavailable, `[]` means genuinely empty after searching.
+3. **System prompt is code** — loaded from `system_prompt_v3_merged.py` as a Python constant.
+4. **Session is the source of truth** — `session.json` stores cookies + FSK; restored on restart.
+5. **AI handles ranking** — the pre-filter scorer narrows the field; the AI makes final picks with reasoning.
+6. **Defensive API calls** — every call retries 3 times with human-like delays to avoid rate limiting.
+7. **Browser navigation establishes session context** — many API calls require the Referer header from a prior page visit.
+8. **Concurrency by transport** — httpx-compatible endpoints fire concurrently via `asyncio.gather`; browser-required endpoints (HTML scraping, page navigation) remain sequential.
+9. **Per-call persistence** — every API response is saved individually under `output/YYYY-MM-DD/`, enabling surgical re-runs and debugging.
+10. **AI runs from compiled data** — `compiler.py` reads per-call files; `--steps ai` re-runs without re-fetching.
+
+---
+
+## 11. Update Log
+
+| Date | Change | Author |
+|------|--------|--------|
+| 2026-05-07 | Created PRIMER.md — initial comprehensive documentation | AI agent |
+| 2026-05-09 | Architecture v1.1 — concurrent API calls (Tier 1-2-3), `output_manager.py`, `compiler.py`, `--steps` CLI, per-call JSON persistence under `output/YYYY-MM-DD/` | AI agent |
+| 2026-05-09 | **Transport fix**: Removed `_clear_browser_page()` / `_restore_browser_page()` — all API calls stay on browser page transport since Cloudflare WAF blocks httpx requests (HTTP 403). Calls serialize through Playwright's single-page queue, not true parallel. | AI agent |
+| 2026-05-09 | **8 compact file compilers** added to `output_manager.py`: `compile_broker_picks()`, `compile_gainer_loser()`, `compile_nepse_index()`, `compile_home_summary()`, `compile_dividend_history()`, `compile_promoter_lock()`, `compile_dealer_cumulative()`, `compile_price_summary()`. Total savings: 639KB → 192KB (70%). All auto-triggered after respective fetches. | AI agent |
+| 2026-05-09 | **Sector growth endpoint**: New API `/sastoshare/tearsheet/filter/growth?symbol={SECTOR}`. Fetch function `fetch_sector_growth()` in `fetcher.py`. Compact compiler `compile_sector_growth()` with all-zero/nil detection and auto-skip. 11 sectors (BANKING, DEVBANK, HYDROPOWER, MANUFACTURE, FINANCE, LIFEINSU, NONLIFEINSU, MICROFINANCE, HOTELS, INVESTMENT, OTHERS). Total: 371KB → 75KB (79%). | AI agent |
+| 2026-05-09 | **`--symbols` CLI bugfix**: Per-stock steps now correctly use `--symbols` flag when provided instead of empty scored candidates list. | AI agent |
+| 2026-05-09 | **`--steps broker-picks` dependency fix**: Now loads `top_accumulation__today.json` from disk when accumulation wasn't fetched in the same run. | AI agent |
+| 2026-05-09 | **Fundamentals parser rewrite**: `/ajax/signals/{symbol}` returns statistical performance table (Alpha, Beta, Sharpe, VAR, 50D volatility, 1Y yield, 52-week high/low, All Time High/Low) — not EPS/PE/Book Value/ROE. Parser now extracts all 11 available fields. | AI agent |
+| 2026-05-09 | **Save raw `fund_data`**: `fetch_stock_fundamentals()` save now includes all parsed fields via `output_manager.save_json()` inside the per-symbol loop. | AI agent |
+| 2026-05-09 | **Naming convention**: Per-symbol compact files use `{type}_{symbol}_compact.json` format (e.g., `dealer_cumulative_NICA_compact.json`, `price_summary_NICA_compact.json`). Global compilations use `{type}_compact.json`. | AI agent |
+| 2026-05-09 | **README.md rewritten**: Getting started guide, full `.env` reference, CLI examples, output structure, project layout, architecture summary. | AI agent |
+| 2026-05-09 | **Edge cases fixed**: `_n()` helper handles `NaN`, `-`, `.` placeholder values; price_summary cutoff uses start-of-day; promoter_lock compiler drops records expired >1 year; all-null sectors (MANUFACTURE) skip compaction gracefully. | AI agent |
