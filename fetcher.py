@@ -159,6 +159,10 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
     SastoShare accepts same-origin browser fetches for these endpoints but may
     reject Playwright APIRequestContext requests even with the same cookies.
     """
+    # Strip fsk param — browser cookies handle auth; a stale/bad FSK
+    # causes the API to return cached data instead of live results.
+    params = {k: v for k, v in params.items() if k != "fsk"}
+
     if headers is None:
         headers = {
             "Accept": "application/json, text/plain, */*",

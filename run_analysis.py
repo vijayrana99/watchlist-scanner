@@ -842,8 +842,7 @@ async def main():
             for sym, ranges in broker_holdings.items():
                 output_manager.compile_broker_holdings(date_str, sym, force=args.force, data_by_range=ranges)
                 for rng, data in ranges.items():
-                    trimmed = output_manager.trim_floor_sheet(data)
-                    output_manager.save_json(trimmed, date_str, f"broker_holdings__{sym}__{rng}.json", force=args.force)
+                    output_manager.save_json(data, date_str, f"broker_holdings__{sym}__{rng}.json", force=args.force)
 
         # --- Dividend history ---
         if "dividend-history" in per_stock_needed:
