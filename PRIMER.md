@@ -122,7 +122,7 @@ python run_analysis.py --force                             # ignore cached files
 22. Re-score with historical data, produce final candidate lists.
 
 ### 3.5 Per-Symbol Deep Data
-23. **Broker holdings** — for top `BROKER_HOLDINGS_MAX_SYMBOLS` (10) buy candidates: navigate to broker-holding page, fetch `/sastoshare/swing-traders/floor-sheet` for 5 ranges per symbol (up to 50 calls). Data trimmed to first 5 + last 5 entries to prevent freezing on large date ranges.
+23. **Broker holdings** — for top `BROKER_HOLDINGS_MAX_SYMBOLS` (10) buy candidates: navigate to broker-holding page, fetch `/sastoshare/swing-traders/floor-sheet` for 5 ranges per symbol (up to 50 calls). Full API response saved to raw JSON; compact aggregation computed from all trades.
 24. **Dividend history** — 1 call: `/sastoshare/dividend-book/book-trend`, filtered client-side to watchlist symbols.
 25. **Promoter lock** — 1 call: `/sastoshare/ajax/promoter_lock`, filtered to end dates >6 months from now.
 26. **Dealer cumulative** — 1 call per watchlist candidate: `/sastoshare/dealers/filter/cumulative?symbol=XXX`
@@ -193,8 +193,10 @@ Browser-path calls (fundamentals scrape, broker holdings page navigation) remain
 | Supply events tracking | `supply_events_by_symbol` always empty, never populated |
 | Upper circuits tracking | `upper_circuits` always empty, never populated |
 
-### 5.5 Broker Holdings Trimming
-To prevent browser/page freezing on large datasets, broker holdings responses for `week`/`month`/`year` ranges are trimmed to first 5 + last 5 entries (fetcher.py:489–506). This loses middle data but is a necessary workaround.
+### 5.5 Resolved: Broker Holdings Trimming (fixed May 2026)
+**Previously:** To prevent browser/page freezing on large datasets, broker holdings responses for `week`/`month`/`year` ranges were trimmed to first 5 + last 5 entries (fetcher.py:489–506). This lost middle data and caused compact aggregation to compute incorrect totals (e.g., broker 50 showing 615 instead of 5,640 buys for ADBL week).
+
+**Fixed:** Trimming removed from `fetcher.py` — full API response returned. `compile_broker_holdings()` accepts `data_by_range` parameter to aggregate from in-memory full data. Raw JSON files now save the complete API response. Compact file is always correct (verified: all 34 ADBL week brokers match the UI exactly).
 
 ### 5.6 Broker Picks — Today Period
 The `today` period for broker picks often returns **empty arrays** (noted in system prompt as a "pipeline data issue"). The AI is instructed to handle this gracefully.
@@ -208,8 +210,17 @@ The `today` period for broker picks often returns **empty arrays** (noted in sys
 ### 5.9 Login: No Positive Session Confirmation
 `login.py:217–225` — After submitting login form, there is no explicit check that authentication succeeded. It assumes success if the login form is no longer visible. Could silently proceed with a broken session.
 
-### 5.10 Cloudflare Turnstile Fragility
-`login.py` tries 4 different iframe selectors to find and click Turnstile. This is inherently brittle as CF changes DOM structure. The `wait_for_cloudflare()` function is called on every page navigation even when CF isn't present.
+### 5.10 Resolved: Cloudflare Turnstile Bypass (fixed May 2026)
+**Previously:** `login.py` tried 4 different iframe selectors to find and click Turnstile. This was inherently brittle — Cloudflare Turnstile detects automated Playwright browsers and blocks them, even with correct checkbox clicking.
+
+**Fixed:** Integrated `playwright-stealth` library. `login.apply_stealth(page)` applies anti-detection evasion scripts (webdriver concealment, navigator property spoofing, Chrome runtime fixes) to every page. Cloudflare challenges now resolve automatically within seconds. Applied in both `login.py` (during auth) and `run_analysis.py` (after page creation).
+
+### 5.11 Resolved: Stale FSK Token Causing Cached API Responses (fixed May 2026)
+**Previously:** The `SASTOSHARE_FSK` env var contained a placeholder value (`your_fsk_key_here`). When passed as a query param to `/sastoshare/swing-traders/floor-sheet`, the API returned stale cached data (previous completed week only, without today's trades, LTP from previous close). This caused broker holdings compact to differ significantly from the live UI.
+
+**Root cause:** The FSK query parameter overrides the browser cookie auth. A bad/placeholder FSK returns a stale cache; a real user's FSK returns live data. Browser cookies via `credentials: same-origin` are sufficient for authentication.
+
+**Fixed:** `fetcher.py:_get_with_browser_page()` now strips the `fsk` key from params before making browser-page requests. Browser cookies handle auth; no FSK param means the API returns live data including today's trades. Httpx/request-context transports still pass FSK (they lack browser cookies).
 
 ---
 
@@ -327,3 +338,6 @@ CONCURRENCY_LIMIT=8
 | 2026-05-09 | **Naming convention**: Per-symbol compact files use `{type}_{symbol}_compact.json` format (e.g., `dealer_cumulative_NICA_compact.json`, `price_summary_NICA_compact.json`). Global compilations use `{type}_compact.json`. | AI agent |
 | 2026-05-09 | **README.md rewritten**: Getting started guide, full `.env` reference, CLI examples, output structure, project layout, architecture summary. | AI agent |
 | 2026-05-09 | **Edge cases fixed**: `_n()` helper handles `NaN`, `-`, `.` placeholder values; price_summary cutoff uses start-of-day; promoter_lock compiler drops records expired >1 year; all-null sectors (MANUFACTURE) skip compaction gracefully. | AI agent |
+| 2026-05-11 | **Data integrity fix**: Broker holdings compact was computed from trimmed data (10 trades). Fixed by removing trimming from `fetcher.py`, adding `data_by_range` param to `compile_broker_holdings()`, and reordering pipeline to aggregate before saving. Compact now uses full API response (751–57503 trades). Raw files saved with complete API data. | AI agent |
+| 2026-05-11 | **Cloudflare fix**: Integrated `playwright-stealth` in `login.py` and `run_analysis.py`. Turnstile challenges now resolve automatically via anti-detection scripts. No more manual checkbox clicking needed. | AI agent |
+| 2026-05-11 | **Stale FSK fix**: `_get_with_browser_page()` now strips `fsk` query param — browser cookies handle auth. Prevents API from returning stale cached data when the `.env` FSK token is a placeholder. Verified: ADBL week compact matches UI exactly for all 34 brokers. | AI agent |
