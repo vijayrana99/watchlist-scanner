@@ -985,3 +985,63 @@ def compile_sector_growth(date_str: str, sector: str, force: bool = False) -> Pa
         f"{len(cagr_data)} symbols, {sum(len(v) for v in cagr_data.values())} rows"
     )
     return out_path
+
+
+def compile_price_performance(date_str: str, symbol: str, force: bool = False) -> Path | None:
+    """
+    Reads price_performance__{symbol}.json and writes
+    price_performance_{symbol}_compact.json.
+
+    The raw API returns a monthly_trend array with mixed symbols
+    (NEPSE index + the requested stock). The compact extracts only
+    the stock's row and keeps return fields as a flat array.
+    """
+    data = load_json(date_str, f"price_performance__{symbol}.json")
+    if not isinstance(data, dict) or not data:
+        return None
+
+    mt = data.get("monthly_trend", [])
+    if not isinstance(mt, list) or not mt:
+        return None
+
+    # Find the row matching the requested symbol
+    stock_row = None
+    for row in mt:
+        if row.get("symbol") == symbol:
+            stock_row = row
+            break
+
+    if not stock_row:
+        logger.warning(f"[output_manager] {symbol} not found in price_performance__{symbol}.json")
+        return None
+
+    fields = [
+        "today_return", "one_week_return", "one_month_return",
+        "three_month_return", "six_month_return", "one_year_return",
+        "two_year_return", "five_year_return",
+    ]
+
+    def _pct(v):
+        if v is None or str(v).strip() in ("", "-", "null", "N/A"):
+            return None
+        try:
+            return round(float(v), 2)
+        except (ValueError, TypeError):
+            return None
+
+    values = [_pct(stock_row.get(f)) for f in fields]
+
+    result = {
+        "meta": {
+            "symbol": symbol,
+            "description": "Price performance returns for various time periods (%).",
+            "schema": fields,
+        },
+        "data": values,
+    }
+
+    out_path = _date_dir(date_str) / f"price_performance_{symbol}_compact.json"
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
+    logger.info(f"[output_manager] price_performance_{symbol}_compact.json: {len(fields)} fields")
+    return out_path

@@ -913,6 +913,7 @@ async def main():
             output_manager.save_batch(tier3, date_str, force=args.force)
             for sym in fund_symbols:
                 output_manager.compile_price_summary(date_str, sym, force=args.force)
+                output_manager.compile_price_performance(date_str, sym, force=args.force)
 
 
             # Extract price_performance from tier3 results
@@ -968,6 +969,9 @@ async def main():
                 elif fname.startswith("price_summary__"):
                     sym = fname.removeprefix("price_summary__").removesuffix(".json")
                     output_manager.compile_price_summary(date_str, sym, force=args.force)
+                elif fname.startswith("price_performance__"):
+                    sym = fname.removeprefix("price_performance__").removesuffix(".json")
+                    output_manager.compile_price_performance(date_str, sym, force=args.force)
                 elif fname.startswith("sector_growth__"):
                     sector = fname.removeprefix("sector_growth__").removesuffix(".json")
                     output_manager.compile_sector_growth(date_str, sector, force=args.force)
