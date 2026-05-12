@@ -71,6 +71,7 @@ python run_analysis.py --steps top-accumulation broker-picks looser-gainer
 python run_analysis.py --steps price-summary --symbols NICA NABIL
 python run_analysis.py --steps ai                          # re-run AI on today's data
 python run_analysis.py --steps ai --date 2026-05-07        # re-run AI on past data
+python run_analysis.py --steps ai --from-compiled           # fast AI-only from cached compiled.json
 python run_analysis.py --force                             # ignore cached files, re-fetch all
 ```
 
@@ -342,3 +343,5 @@ CONCURRENCY_LIMIT=8
 | 2026-05-11 | **Data integrity fix**: Broker holdings compact was computed from trimmed data (10 trades). Fixed by removing trimming from `fetcher.py`, adding `data_by_range` param to `compile_broker_holdings()`, and reordering pipeline to aggregate before saving. Compact now uses full API response (751–57503 trades). Raw files saved with complete API data. | AI agent |
 | 2026-05-11 | **Cloudflare fix**: Integrated `playwright-stealth` in `login.py` and `run_analysis.py`. Turnstile challenges now resolve automatically via anti-detection scripts. No more manual checkbox clicking needed. | AI agent |
 | 2026-05-11 | **Stale FSK fix**: `_get_with_browser_page()` now strips `fsk` query param — browser cookies handle auth. Prevents API from returning stale cached data when the `.env` FSK token is a placeholder. Verified: ADBL week compact matches UI exactly for all 34 brokers. | AI agent |
+| 2026-05-12 | **Consolidator + compiler pipeline**: Added `consolidator.py` merging per-symbol/range/sector compact intermediates into 13 unified `{type}_compact.json` files. Rewritten `compiler.py` reads consolidated compacts and produces `compiled.json`. Per-symbol/range compacts kept as intermediates for incremental updates. | AI agent |
+| 2026-05-12 | **`--from-compiled` flag**: Added fast AI-only analysis path that loads `compiled.json` directly, skipping all compilation, consolidation, and scoring. Useful for testing different AI models against the same compiled data. Usage: `python run_analysis.py --steps ai --from-compiled`. | AI agent |
