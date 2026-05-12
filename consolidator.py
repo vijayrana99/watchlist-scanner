@@ -96,11 +96,13 @@ def _merge_per_symbol(date_str: str, type_name: str) -> Path | None:
     missing = 0
     for fname in output_manager.list_available(date_str):
         stem = fname.removesuffix(".json")
-        # Match: {type_name}_{SYM}_compact
+        # Match: {type_name}_{SYM}_compact   (not {type_name}_compact itself)
         prefix = f"{type_name}_"
         suffix = "_compact"
         if stem.startswith(prefix) and stem.endswith(suffix):
             sym = stem[len(prefix):-len(suffix)]
+            if not sym:
+                continue
             data = _load_intermediate(date_str, f"{type_name}_{sym}")
             if data:
                 merged[sym] = data
