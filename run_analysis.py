@@ -40,6 +40,7 @@ import ai_client
 import output
 import output_manager
 import compiler
+import consolidator
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CLI STEP REGISTRY
@@ -656,7 +657,7 @@ async def main():
 
         # --- Sector growth fetch ---
         if "sector-growth" in steps_to_run:
-            sectors = args.symbols if args.symbols else ["BANKING", "DEVBANK", "HYDROPOWER", "MANUFACTURE", "FINANCE", "LIFEINSU", "NONLIFEINSU", "MICROFINANCE", "HOTELS", "INVESTMENT", "OTHERS"]
+            sectors = args.symbols if args.symbols else config.KNOWN_SECTORS
             for sector in sectors:
                 try:
                     data = await fetcher.fetch_sector_growth(sector)
@@ -947,6 +948,9 @@ async def main():
         await playwright.stop()
         logger.success("Fetch phase complete. Browser closed.")
 
+    # --- Consolidate per‑symbol/range compacts into unified files ---
+    consolidator.consolidate_all(date_str)
+
     # ══════════════════════════════════════════════════════════════════════════
     # AI PHASE
     # ══════════════════════════════════════════════════════════════════════════
@@ -978,6 +982,7 @@ async def main():
                 elif fname.startswith("broker_holdings__"):
                     sym = fname.removeprefix("broker_holdings__").split("__")[0]
                     output_manager.compile_broker_holdings(date_str, sym, force=args.force)
+            consolidator.consolidate_all(date_str)
             raw_data = _load_raw_data_from_files(date_str)
             top_volume_symbols, top_gainer_symbols, top_loser_symbols = _build_helper_sets(raw_data)
             market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)

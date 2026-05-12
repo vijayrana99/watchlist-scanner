@@ -53,6 +53,11 @@ ENDPOINT_UPCOMING_EVENTS = None
 ENDPOINT_SECTOR_GROWTH = "/sastoshare/tearsheet/filter/growth"
 ENDPOINT_TEARSHEET = "/sastoshare/tearsheet"
 
+KNOWN_SECTORS = [
+    "BANKING", "DEVBANK", "HYDROPOWER", "MANUFACTURE", "FINANCE",
+    "LIFEINSU", "NONLIFEINSU", "MICROFINANCE", "HOTELS", "INVESTMENT", "OTHERS",
+]
+
 CONFIRMED_RANGES = ["today", "1_week", "2_week"]
 BROKER_HOLDING_RANGES = ["today", "week", "month", "3_month", "1_year"]
 BROKER_PICK_RANGES = ["today", "week", "month", "3_month", "1_year"]
