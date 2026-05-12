@@ -105,6 +105,10 @@ def parse_args():
         "--date", default=None, metavar="YYYY-MM-DD",
         help="Target date for reading/writing output files. Defaults to today.",
     )
+    parser.add_argument(
+        "--from-compiled", action="store_true", default=False,
+        help="Skip compilation/scoring — load compiled.json directly for AI analysis.",
+    )
     return parser.parse_args()
 
 
@@ -948,15 +952,71 @@ async def main():
         await playwright.stop()
         logger.success("Fetch phase complete. Browser closed.")
 
-    # --- Consolidate per‑symbol/range compacts into unified files ---
-    consolidator.consolidate_all(date_str)
+    # --- Consolidate (skip when using --from-compiled) ---
+    if not args.from_compiled:
+        consolidator.consolidate_all(date_str)
 
     # ══════════════════════════════════════════════════════════════════════════
     # AI PHASE
     # ══════════════════════════════════════════════════════════════════════════
 
     if "ai" in steps_to_run:
-        if not fetch_steps:
+        if args.from_compiled:
+            logger.info("[from-compiled] Loading compiled.json directly...")
+            compiled = output_manager.load_json(date_str, "compiled.json")
+            if not compiled:
+                logger.error("compiled.json not found. Run without --from-compiled first to generate it.")
+                sys.exit(1)
+            pk = compiled["payload_kwargs"]
+
+            # Extract all fields prompt_builder needs
+            nepse_index_val = pk["nepse_index"]
+            nepse_change_pct_val = pk["nepse_change_pct"]
+            accum_today = pk["accum_today"]
+            accum_1w = pk["accum_1w"]
+            accum_2w = pk["accum_2w"]
+            dist_today = pk["dist_today"]
+            dist_1w = pk["dist_1w"]
+            dist_2w = pk["dist_2w"]
+            top_gainers = pk["top_gainers"]
+            top_losers = pk["top_losers"]
+            top_volume = pk["top_volume"]
+            home_summary = pk["home_summary"]
+            dividend_history = pk["dividend_history"]
+            promoter_lock = pk["promoter_lock"]
+            broker_holdings = pk["broker_holdings"]
+            dealer_cumulative = pk["dealer_cumulative"]
+            price_performance_by_symbol = pk["price_performance"]
+            financial_statements_by_symbol = pk["financial_statements"]
+            financials_by_symbol = pk["financials_by_symbol"]
+            w52_by_symbol = pk["w52_by_symbol"]
+            sector_by_symbol = pk["sector_by_symbol"]
+            buy_candidates = []
+            sell_candidates = []
+            caution_symbols = []
+
+            # Rebuild raw_data-like dict for prompt_builder compatibility
+            raw_data = {
+                "nepse_index": nepse_index_val,
+                "nepse_change_pct": nepse_change_pct_val,
+                "top_accumulation": {"today": accum_today, "1_week": accum_1w, "2_week": accum_2w},
+                "top_distribution": {"today": dist_today, "1_week": dist_1w, "2_week": dist_2w},
+                "top_gainers": top_gainers, "top_losers": top_losers,
+                "top_volume": top_volume, "home_summary": home_summary,
+                "dividend_history": dividend_history, "promoter_lock": promoter_lock,
+                "broker_picks": {}, "broker_holdings": broker_holdings,
+                "dealer_cumulative": dealer_cumulative, "market_summary": None,
+            }
+
+            logger.info(f"[from-compiled] NEPSE: {nepse_index_val} ({nepse_change_pct_val}%)")
+            market_summary_by_symbol = {}
+            history_by_symbol = {}
+            supply_events_by_symbol = {}
+            broker_flips = []
+
+            logger.info(f"[from-compiled] Sending to model: {config.OPENROUTER_MODEL}")
+
+        elif not fetch_steps:
             # Load data from saved files
             output_manager.compile_broker_picks(date_str, force=args.force)
             output_manager.compile_gainer_loser(date_str, force=args.force)
