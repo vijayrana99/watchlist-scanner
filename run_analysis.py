@@ -806,7 +806,86 @@ async def main():
             market_summary_by_symbol = {}
             history_by_symbol = {}
             supply_events_by_symbol = {}
-            broker_flips = []
+
+            # Convert compact dividend_history [symbol, fy, bonus, cash, total, ...] → dicts
+            _div_schema = ["symbol", "fiscal_year", "bonus", "cash", "total",
+                           "payout_ratio", "yoy_growth", "calc_date"]
+            dividend_history = [
+                {_div_schema[i]: v for i, v in enumerate(row) if i < len(_div_schema)}
+                for row in (dividend_history if isinstance(dividend_history, list) else [])
+                if isinstance(row, list) and row
+            ]
+            raw_data["dividend_history"] = dividend_history
+
+            # Convert compact [symbol, qty, percent] arrays → dicts scorer expects
+            def _compact_to_dict(data: dict) -> dict:
+                result = {}
+                for broker_id, entries in data.items():
+                    if broker_id == "schema":
+                        continue
+                    if not isinstance(entries, list):
+                        continue
+                    result[broker_id] = []
+                    for entry in entries:
+                        if not isinstance(entry, list) or len(entry) < 3:
+                            continue
+                        result[broker_id].append({
+                            "broker": entry[0],
+                            "qty": entry[1],
+                            "percent": entry[2],
+                        })
+                return result
+
+            accum_today = _compact_to_dict(accum_today)
+            accum_1w = _compact_to_dict(accum_1w)
+            accum_2w = _compact_to_dict(accum_2w)
+            dist_today = _compact_to_dict(dist_today)
+            dist_1w = _compact_to_dict(dist_1w)
+            dist_2w = _compact_to_dict(dist_2w)
+
+            raw_data["top_accumulation"] = {"today": accum_today, "1_week": accum_1w, "2_week": accum_2w}
+            raw_data["top_distribution"] = {"today": dist_today, "1_week": dist_1w, "2_week": dist_2w}
+
+            # Build helper sets for scoring
+            top_volume_symbols = {item["symbol"] for item in top_volume if isinstance(item, dict) and item.get("symbol")}
+            top_gainer_symbols = {item[0] for item in top_gainers if isinstance(item, list) and item}
+            top_loser_symbols = {item[0] for item in top_losers if isinstance(item, list) and item}
+            upper_circuits = set()
+
+            # --- Scoring ---
+            past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
+            init_buy = scorer.score_buy_candidates(
+                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+                history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
+            )
+            init_sell = scorer.score_sell_candidates(
+                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+                market_summary=market_summary_by_symbol, history={},
+                supply_events=supply_events_by_symbol,
+            )
+            init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+
+            history_by_symbol = history.compute_signal_history(
+                [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
+            broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
+
+            buy_scores = scorer.score_buy_candidates(
+                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+                history=history_by_symbol, supply_events=supply_events_by_symbol,
+                upper_circuits=upper_circuits,
+            )
+            sell_scores = scorer.score_sell_candidates(
+                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+                market_summary=market_summary_by_symbol, history=history_by_symbol,
+                supply_events=supply_events_by_symbol,
+            )
+            buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
             logger.info(f"[from-compiled] Sending to model: {config.OPENROUTER_MODEL}")
 
