@@ -40,6 +40,7 @@ import ai_client
 import output
 import output_manager
 import output_validator
+import verifier
 import compiler
 import consolidator
 
@@ -1201,6 +1202,58 @@ async def main():
         logger.info("Calling AI for analysis...")
         try:
             watchlist_data = await ai_client.call_ai(system_prompt, user_message)
+
+            # Stage 3: Verification — challenge buy picks with bearish signals
+            if watchlist_data.get("watchlist"):
+                verification = await verifier.verify(
+                    proposed_watchlist=watchlist_data["watchlist"],
+                    sell_candidates=[
+                        {"symbol": s.symbol, "score": s.score,
+                         "sell_score": s.score, "dist_today": s.in_dist_today,
+                         "dist_1w": s.in_dist_1w, "dist_2w": s.in_dist_2w,
+                         "seller_count_today": s.broker_count_selling}
+                        for s in sell_candidates
+                    ],
+                    dealer_cumulative=raw_data.get("dealer_cumulative", {}),
+                    broker_flips=broker_flips,
+                    promoter_lock=raw_data.get("promoter_lock", []),
+                    analysis_date=date_str,
+                )
+
+                # Apply verification results
+                removed_symbols = {r if isinstance(r, str) else r.get("symbol", "")
+                                   for r in verification.get("removed", [])}
+                downgraded = {d if isinstance(d, str) else d.get("symbol", ""): d
+                             for d in verification.get("downgraded", [])}
+
+                # Remove disconfirmed picks from watchlist
+                watchlist_data["watchlist"] = [
+                    s for s in watchlist_data["watchlist"]
+                    if s.get("symbol") not in removed_symbols
+                ]
+
+                # Downgrade confidence on flagged picks
+                for s in watchlist_data["watchlist"]:
+                    sym = s.get("symbol")
+                    if sym in downgraded and isinstance(downgraded[sym], dict):
+                        s["confidence"] = downgraded[sym].get("new_confidence", "Low")
+                        s.setdefault("risk_flags", []).append("verifier_downgraded")
+
+                # Add removed stocks to sell_list with reason
+                for r in verification.get("removed", []):
+                    if isinstance(r, dict):
+                        watchlist_data.setdefault("sell_list", []).append({
+                            "symbol": r.get("symbol", "?"),
+                            "rank": 0,
+                            "trend": "Distributing",
+                            "confidence": "High",
+                            "risk_flags": ["verifier_removed"],
+                            "reason": r.get("reason", "Removed by Stage 3 verifier"),
+                            "scoring": {"sell_score": 0, "score_breakdown": {}, "seller_count_today": 0,
+                                       "dist_today": True, "dist_1w": True, "dist_2w": False},
+                            "price": {"ltp": None, "percent_change": None},
+                            "dividend_history": [],
+                        })
 
             # Post-parse validation
             watchlist_data = output_validator.validate(
