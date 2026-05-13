@@ -191,8 +191,17 @@ Browser-path calls (fundamentals scrape, broker holdings page navigation) remain
 | `fetch_52w_high_low()` | Raises `NotImplementedError` |
 | `fetch_financials()` | Raises `NotImplementedError` (workaround: `fetch_stock_fundamentals` uses HTML) |
 | `fetch_upcoming_events()` | Raises `NotImplementedError` (endpoint `None` in config) |
-| Supply events tracking | `supply_events_by_symbol` always empty, never populated |
-| Upper circuits tracking | `upper_circuits` always empty, never populated |
+
+### 5.4 Resolved: Dead Scoring Rules Revived (fixed May 2026)
+**Previously:** `supply_events_by_symbol` was always `{}` — the supply event penalties (−3 buy within 15 days, +4 sell within 30 days) never fired. `upper_circuits` was always `set()` — the upper circuit penalty (−2 buy) never fired. `top_volume_symbols` included ALL ~270 stocks from turnover_daily, diluting a signal designed to flag unusual activity.
+
+**Fixed:**
+- `supply_events_by_symbol` now populated from `dividend_history_compact.json` (calc_date field) and `promoter_lock_compact.json` (end_of_lock_period field) in all 3 scoring paths
+- `upper_circuits` now populated from `gainer_loser_compact.json` — stocks at ≥9.9% daily gain are flagged (same-day detection only; 3-day lookback deferred)
+- `top_volume_symbols` now limited to top 30 by `turn_over_sum` (configurable via `TOP_VOLUME_N`)
+- Signal reversal detection added: −4 if stock was accumulating in 2-week window but now being distributed today
+- Trend confirmation bonus added: +3 if stock accumulated in all 3 timeframes
+- Multi-broker bonuses now weighted by broker tier (see Section 9)
 
 ### 5.5 Resolved: Broker Holdings Trimming (fixed May 2026)
 **Previously:** To prevent browser/page freezing on large datasets, broker holdings responses for `week`/`month`/`year` ranges were trimmed to first 5 + last 5 entries (fetcher.py:489–506). This lost middle data and caused compact aggregation to compute incorrect totals (e.g., broker 50 showing 615 instead of 5,640 buys for ADBL week).
@@ -223,6 +232,18 @@ The `today` period for broker picks often returns **empty arrays** (noted in sys
 
 **Fixed:** `fetcher.py:_get_with_browser_page()` now strips the `fsk` key from params before making browser-page requests. Browser cookies handle auth; no FSK param means the API returns live data including today's trades. Httpx/request-context transports still pass FSK (they lack browser cookies).
 
+### 5.12 Resolved: AI System Prompt Enrichment (fixed May 2026)
+**Previously:** The AI received no broker identity context (all brokers treated equally), no defined confidence criteria (subjective High/Medium/Low), no broker flip data (computed but not sent), and no cross-signal verification rules (single-pass with no self-correction).
+
+**Fixed:**
+- **Broker flips** now passed to AI payload (`broker_flips[]`) with interpretation rules in system prompt §2.9
+- **Broker significance tiers** added to system prompt §3.5 — weights and evaluation context for tier-1/2/3 brokers
+- **Confidence rating criteria** added to system prompt §4.0 — objective High/Medium/Low rules
+- **Cross-signal verification** added to system prompt §4 — 3 mandatory checks (dealer, broker picks, recency) per buy candidate
+- **New risk flags**: `dealer_contra`, `no_pick_confirmation`, `broker_flip_bullish`, `broker_flip_bearish`
+- **PE thresholds aligned**: scorer sell bonus at PE>40 (was PE>50), matching AI risk flag at PE>40
+- **PRE_FILTER_TOP_N** increased from 30 to 50 to ensure AI sees enough legitimate candidates
+
 ---
 
 ## 7. Environment
@@ -243,7 +264,7 @@ SASTOSHARE_FSK=initial_fsk_value
 OPENAI_API_KEY=sk-or-...
 HEADLESS=true
 OPENAI_MODEL=minimax/minimax-m2.5:free
-PRE_FILTER_TOP_N=30
+PRE_FILTER_TOP_N=50
 WATCHLIST_SIZE=20
 BROKER_HOLDINGS_MAX_SYMBOLS=10
 CONCURRENCY_LIMIT=8
@@ -290,21 +311,47 @@ CONCURRENCY_LIMIT=8
 | Rule | Points | Condition |
 |------|:---:|---|
 | Accumulation today | +5 | Stock appears in today's accumulation |
-| Extra brokers today | +3 each | Beyond the first buying broker |
+| Multi-broker today (weighted) | +3×(weighted_count−1) | Beyond first buying broker, weighted by broker tier |
 | Accumulation 1 week | +4 | Also accumulated over last week |
 | Accumulation 2 weeks | +3 | Also accumulated over last 2 weeks |
+| In top volume (top 30) | +2 | In top 30 by daily turnover |
 | In top gainers | +2 | In daily top 10 gainers |
-| In top volume | +2 | In daily top volume list |
-| Net buying positive | +2 | 3-month dealer cumulative net positive |
+| Net buying positive | +2 | buy_qty > sell_qty in turnover data |
 | Prev session signal | +2 | Was a candidate in previous session |
-| Multi-session signal | +2 | Candidate in 3+ of last 5 sessions |
+| Repeat signal (3+ of 5) | +4 | Candidate in 3+ of last 5 sessions |
+| Trend confirmation | +3 | Accumulated in all 3 timeframes (today+1w+2w) |
+| Positive EPS | +1 | EPS > 0 from financials |
+| Reasonable PE | +1 | 0 < PE < 30 from financials |
 
-### Buy Penalties (-)
+### Buy Penalties (−)
 | Rule | Points | Condition |
 |------|:---:|---|
-| Distribution today | -5 | Also being distributed today |
-| Supply event within 15 days | -3 | Upcoming supply (unimplemented) |
-| Upper circuit last 3 days | -2 | Circuit limit (unimplemented) |
+| Distribution today | −5 | Also being distributed today |
+| Signal reversal | −4 | Was accumulating in 2w but now distributing today |
+| Supply event within 15 days | −3 | Dividend/event within 15 days (now populated) |
+| Upper circuit last trading day | −2 | Stock at ≥9.9% gain (now populated from gainer_loser) |
+
+### Sell Signals (+)
+| Rule | Points | Condition |
+|------|:---:|---|
+| Distribution today | +5 | Stock appears in today's distribution |
+| Multi-broker dist (weighted) | +3×(weighted_count−1) | Beyond first selling broker, weighted by broker tier |
+| Distribution 1 week | +4 | Also distributed over last week |
+| Distribution 2 weeks | +3 | Also distributed over last 2 weeks |
+| In top losers | +2 | In daily top 10 losers |
+| Net selling | +2 | buy_qty ≤ sell_qty in turnover data |
+| Supply event within 30 days | +4 | Dividend/event within 30 days (now populated) |
+| Signal weakening | +3 | Historical trend is "Weakening" (1 of 5 sessions) |
+| Negative/zero EPS | +1 | EPS ≤ 0 |
+| High PE | +1 | PE > 40 |
+
+### Broker Tier Weights
+| Tier | Brokers | Weight | Influence |
+|------|---------|:---:|---|
+| 1 (Top) | 58, 42, 34 | 2.0× | Highest market share |
+| 2 (Mid) | 45, 57, 49, 17 | 1.5× | Significant |
+| 3 (Standard) | 39, 38, 48 | 1.0× | Standard brokerage |
+| Unlisted | Any other | 0.5× | Default |
 
 ---
 
@@ -345,3 +392,6 @@ CONCURRENCY_LIMIT=8
 | 2026-05-11 | **Stale FSK fix**: `_get_with_browser_page()` now strips `fsk` query param — browser cookies handle auth. Prevents API from returning stale cached data when the `.env` FSK token is a placeholder. Verified: ADBL week compact matches UI exactly for all 34 brokers. | AI agent |
 | 2026-05-12 | **Consolidator + compiler pipeline**: Added `consolidator.py` merging per-symbol/range/sector compact intermediates into 13 unified `{type}_compact.json` files. Rewritten `compiler.py` reads consolidated compacts and produces `compiled.json`. Per-symbol/range compacts kept as intermediates for incremental updates. | AI agent |
 | 2026-05-12 | **`--from-compiled` flag**: Added fast AI-only analysis path that loads `compiled.json` directly, skipping all compilation, consolidation, and scoring. Useful for testing different AI models against the same compiled data. Usage: `python run_analysis.py --steps ai --from-compiled`. | AI agent |
+| 2026-05-13 | **NoneType crash fix**: `fetch_tearsheet_inertia` crashed with `'NoneType' object has no attribute 'get'` for 4 symbols. Root cause: API returns explicit `null` values; `.get(key, default)` doesn't catch those. Fixed with `.get(key) or {}` pattern on all 5 nested dicts. Also added Cloudflare resilience: re-apply stealth after page reload in `_get_with_browser_page`, and `wait_for_cloudflare` after all `page.goto()` calls. | AI agent |
+| 2026-05-13 | **Phase 1+2 accuracy fixes**: Revived 3 dead scoring rules (`supply_events_by_symbol` from dividend+promoter data, `upper_circuits` from gainer_loser, `top_volume` limited to top 30). Added signal reversal detection (−4), trend confirmation bonus (+3), weighted multi-broker bonus (broker tier weights), PE threshold alignment (scorer sell pe>50→pe>40, buy pe<config.PE_BUY_MAX). Enriched AI prompt with broker flips, broker significance, confidence criteria, cross-signal verification rules, and 4 new risk flags. PRE_FILTER_TOP_N increased to 50. Hardened `--from-compiled` for old compiled.json compatibility. Model changed to `openai/gpt-5-nano`. | AI agent |
+| 2026-05-13 | **Documentation**: Created `docs/marking-criteria.md` (comprehensive 17-section scoring reference with code line numbers, scoring formulas, pipeline gaps, compact schemas, worked examples). Created `docs/plans/2026-05-13-accuracy-fixes.md` (implementation plan). Updated PRIMER.md with all changes. | AI agent |
