@@ -639,68 +639,87 @@ async def main():
         # --- Per-symbol: fundamentals navigation (browser, sequential) ---
         per_stock_needed = steps_to_run & PER_STOCK_STEPS
         if "fundamentals" in per_stock_needed and fund_symbols:
+            SYMBOLS_PER_CONTEXT = 10
             logger.debug("Fetching stock fundamentals for watchlist symbols...")
-            for i, sym in enumerate(fund_symbols):
-                if i > 0:
-                    await fetcher.human_delay(1.0, 3.0)
+            for batch_start in range(0, len(fund_symbols), SYMBOLS_PER_CONTEXT):
+                batch = fund_symbols[batch_start:batch_start + SYMBOLS_PER_CONTEXT]
+                # Fresh context per batch — isolates EPIPE to 10 symbols max
                 try:
-                    await page.goto(
-                        config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
-                        wait_until="domcontentloaded", timeout=30000)
-                    await login.wait_for_cloudflare(page, timeout_ms=15000)
-                    await asyncio.sleep(1)
-                    if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
-                        logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
-                        continue
-                    await fetcher.human_delay(1.0, 2.5)
-                    fund_data = await fetcher.fetch_stock_fundamentals(sym)
-                    output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
-
-                    # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
-                    inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
-                    output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
-
-                    if fund_data or inertia_data:
-                        fd = fund_data or {}
-                        idata = inertia_data or {}
-                        fin = {}
-                        # HTML stats fields
-                        for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
-                                  "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
-                                  "all_time_high", "all_time_low"):
-                            v = fd.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        # Financial fields — Inertia preferred, HTML as fallback
-                        for k in ("eps", "pe", "book_value", "roe", "market_cap"):
-                            v = idata.get(k) or fd.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        # Inertia-only extras
-                        for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
-                            v = idata.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        financials_by_symbol[sym] = fin
-
-                        # 52-week high/low — HTML parser only (Inertia doesn't provide)
-                        w52_source = fd if fd.get("week_52_high") is not None else {}
-                        if w52_source.get("week_52_high") is not None:
-                            ltp_v = w52_source.get("last_traded_price")
-                            dist_pct = None
-                            if ltp_v and w52_source["week_52_high"]:
-                                try:
-                                    dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
-                                except (ValueError, ZeroDivisionError, TypeError):
-                                    pass
-                            w52_by_symbol[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
-
-                        # Sector — HTML preferred, Inertia as fallback
-                        sector = fd.get("sector") or idata.get("sector")
-                        if sector:
-                            sector_by_symbol[sym] = sector
+                    ctx = await browser.new_context(**config.CONTEXT_OPTIONS)
                 except Exception as e:
-                    logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
+                    logger.warning(f"Failed to create fresh context for batch {batch_start}: {e} — skipping batch")
+                    continue
+                try:
+                    batch_page = await ctx.new_page()
+                    await login.apply_stealth(batch_page)
+                    batch_page.set_default_timeout(60000)
+                    batch_page.set_default_navigation_timeout(60000)
+                    fetcher.set_browser_page(batch_page)
+                except Exception as e:
+                    logger.warning(f"Failed to create page for batch {batch_start}: {e}")
+                    await ctx.close()
+                    continue
+
+                for i, sym in enumerate(batch):
+                    if i > 0:
+                        await fetcher.human_delay(1.0, 3.0)
+                    try:
+                        await batch_page.goto(
+                            config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
+                            wait_until="domcontentloaded", timeout=30000)
+                        await login.wait_for_cloudflare(batch_page, timeout_ms=15000)
+                        await asyncio.sleep(1)
+                        if not await login.verify_page_loaded(batch_page, expected_path_fragment=f"/tearsheet/{sym}"):
+                            logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
+                            continue
+                        await fetcher.human_delay(1.0, 2.5)
+                        fund_data = await fetcher.fetch_stock_fundamentals(sym)
+                        output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
+
+                        # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
+                        inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
+                        output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
+
+                        if fund_data or inertia_data:
+                            fd = fund_data or {}
+                            idata = inertia_data or {}
+                            fin = {}
+                            for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
+                                      "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
+                                      "all_time_high", "all_time_low"):
+                                v = fd.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            for k in ("eps", "pe", "book_value", "roe", "market_cap"):
+                                v = idata.get(k) or fd.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
+                                v = idata.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            financials_by_symbol[sym] = fin
+                            w52_source = fd if fd.get("week_52_high") is not None else {}
+                            if w52_source.get("week_52_high") is not None:
+                                ltp_v = w52_source.get("last_traded_price")
+                                dist_pct = None
+                                if ltp_v and w52_source["week_52_high"]:
+                                    try:
+                                        dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
+                                    except (ValueError, ZeroDivisionError, TypeError):
+                                        pass
+                                w52_by_symbol[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
+                            sector = fd.get("sector") or idata.get("sector")
+                            if sector:
+                                sector_by_symbol[sym] = sector
+                    except Exception as e:
+                        logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
+
+                # Close batch context — prevents EPIPE propagation across batches
+                await ctx.close()
+
+            # Restore main page reference for subsequent browser sections
+            fetcher.set_browser_page(page)
 
             # --- Per-symbol: broker holdings navigation (browser, sequential) ---
         if "broker-holdings" in per_stock_needed and holding_symbols:
@@ -1198,10 +1217,57 @@ async def main():
         compiled = compiler.compile(date_str)
         output_manager.save_json(compiled, date_str, "compiled.json", force=True)
 
-        # Call AI
-        logger.info("Calling AI for analysis...")
+        # Call AI — split into Call A (sell+caution) and Call B (buy watchlist)
+        logger.info("Calling AI for analysis (split sell/caution + buy)...")
         try:
-            watchlist_data = await ai_client.call_ai(system_prompt, user_message)
+            # --- Call A: Sell + Caution (small payload, runs first) ---
+            sell_system_prompt, sell_user_message = prompt_builder.build_sell_caution_payload(
+                analysis_date=today_str,
+                sell_candidates=sell_candidates,
+                caution_symbols=caution_symbols,
+                dividend_history=raw_data.get("dividend_history"),
+            )
+            sell_data = await ai_client.call_ai(sell_system_prompt, sell_user_message)
+
+            # --- Call B: Buy Watchlist (full payload, current prompt) ---
+            buy_system_prompt, buy_user_message = prompt_builder.build_payload(
+                analysis_date=today_str,
+                nepse_index=raw_data.get("nepse_index"),
+                nepse_change_pct=raw_data.get("nepse_change_pct"),
+                buy_candidates=buy_candidates,
+                sell_candidates=sell_candidates,
+                caution_symbols=caution_symbols,
+                accum_today=raw_data["top_accumulation"].get("today", {}),
+                accum_1w=raw_data["top_accumulation"].get("1_week", {}),
+                accum_2w=raw_data["top_accumulation"].get("2_week", {}),
+                dist_today=raw_data["top_distribution"].get("today", {}),
+                dist_1w=raw_data["top_distribution"].get("1_week", {}),
+                dist_2w=raw_data["top_distribution"].get("2_week", {}),
+                market_summary_by_symbol=market_summary_by_symbol,
+                history_by_symbol=history_by_symbol,
+                financials_by_symbol=financials_by_symbol,
+                w52_by_symbol=w52_by_symbol,
+                supply_events_by_symbol=supply_events_by_symbol or {},
+                sector_by_symbol=sector_by_symbol,
+                top_gainers=raw_data.get("top_gainers", []),
+                top_losers=raw_data.get("top_losers", []),
+                top_volume=raw_data.get("top_volume", []),
+                home_summary=raw_data.get("home_summary", {}),
+                broker_registry=broker_registry,
+                dividend_history=raw_data.get("dividend_history"),
+                promoter_lock=raw_data.get("promoter_lock"),
+                dealer_cumulative=raw_data.get("dealer_cumulative"),
+                price_performance=price_performance_by_symbol,
+                financial_statements=financial_statements_by_symbol,
+                broker_flips=broker_flips,
+            )
+            watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
+
+            # --- Merge Call A + Call B ---
+            watchlist_data["sell_list"] = sell_data.get("sell_list", [])
+            watchlist_data["excluded_caution_stocks"] = sell_data.get("excluded_caution_stocks", [])
+            if not watchlist_data.get("market_comment"):
+                watchlist_data["market_comment"] = sell_data.get("market_comment", "")
 
             # Stage 3: Verification — challenge buy picks with bearish signals
             if watchlist_data.get("watchlist"):
@@ -1226,27 +1292,21 @@ async def main():
                 downgraded = {d if isinstance(d, str) else d.get("symbol", ""): d
                              for d in verification.get("downgraded", [])}
 
-                # Remove disconfirmed picks from watchlist
                 watchlist_data["watchlist"] = [
                     s for s in watchlist_data["watchlist"]
                     if s.get("symbol") not in removed_symbols
                 ]
-
-                # Downgrade confidence on flagged picks
                 for s in watchlist_data["watchlist"]:
                     sym = s.get("symbol")
                     if sym in downgraded and isinstance(downgraded[sym], dict):
                         s["confidence"] = downgraded[sym].get("new_confidence", "Low")
                         s.setdefault("risk_flags", []).append("verifier_downgraded")
 
-                # Add removed stocks to sell_list with reason
                 for r in verification.get("removed", []):
                     if isinstance(r, dict):
                         watchlist_data.setdefault("sell_list", []).append({
                             "symbol": r.get("symbol", "?"),
-                            "rank": 0,
-                            "trend": "Distributing",
-                            "confidence": "High",
+                            "rank": 0, "trend": "Distributing", "confidence": "High",
                             "risk_flags": ["verifier_removed"],
                             "reason": r.get("reason", "Removed by Stage 3 verifier"),
                             "scoring": {"sell_score": 0, "score_breakdown": {}, "seller_count_today": 0,

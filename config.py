@@ -84,6 +84,15 @@ HISTORY_SESSIONS = 5
 SESSION_RETENTION_DAYS = int(os.getenv("SESSION_RETENTION_DAYS", "90"))
 CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "4"))
 
+CONTEXT_OPTIONS = {
+    "viewport": {"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT},
+    "user_agent": USER_AGENT,
+    "base_url": BASE_API_URL,
+    "locale": "en-US",
+    "timezone_id": "Asia/Kathmandu",
+    "permissions": ["geolocation"],
+}
+
 # Broker tier weights for accumulation/distribution signal quality
 BROKER_TIER_WEIGHTS = {
     "58": 2.0, "42": 2.0, "34": 2.0,           # Tier 1 — highest influence

@@ -189,3 +189,63 @@ def build_payload(
         logger.info(f"[prompt_builder] broker_flips in payload: {flip_count} flips")
 
     return SYSTEM_PROMPT, json.dumps(user_message, ensure_ascii=False, default=str)
+
+
+SELL_CAUTION_SYSTEM_PROMPT = """\
+You are a NEPSE sell/caution classifier. Output ONLY valid JSON.
+
+Input: sell_candidates_summary[] (scored distribution candidates) and
+       caution_symbols[] (pre-flagged conflicted stocks).
+
+OUTPUT ORDER (MANDATORY):
+1. excluded_caution_stocks[] — ALL caution_symbols, ranked by sell_score desc
+2. sell_list[] — ALL pure sell candidates NOT in caution_symbols
+
+sell_list format (SHORT — 8 fields):
+{
+  "rank": 1,
+  "symbol": "SKHEL",
+  "trend": "Distributing",
+  "confidence": "High|Medium|Low",
+  "risk_flags": ["distribution_today", ...],
+  "reason": "1 sentence",
+  "scoring": {"sell_score": N, "score_breakdown": {}, "seller_count_today": N,
+              "dist_today": bool, "dist_1w": bool, "dist_2w": bool},
+  "price": {"ltp": null, "percent_change": null},
+  "dividend_history": []
+}
+
+CRITICAL: Never return empty sell_list[] if pure sell candidates exist.
+CRITICAL: Output excluded_caution_stocks[] FIRST, sell_list[] SECOND.
+No markdown fences. No preamble. Only the JSON object.
+"""
+
+
+def build_sell_caution_payload(
+    analysis_date: str,
+    sell_candidates: list,
+    caution_symbols: list,
+    dividend_history: list = None,
+):
+    sell_summary = []
+    for s in sell_candidates:
+        sym = s.symbol if hasattr(s, "symbol") else s.get("symbol", "")
+        entry = {
+            "symbol": sym,
+            "score": s.score if hasattr(s, "score") else s.get("score", 0),
+            "seller_count_today": s.broker_count_selling if hasattr(s, "broker_count_selling") else s.get("seller_count_today", 0),
+            "dist_today": s.in_dist_today if hasattr(s, "in_dist_today") else s.get("dist_today", False),
+            "dist_1w": s.in_dist_1w if hasattr(s, "in_dist_1w") else s.get("dist_1w", False),
+            "dist_2w": s.in_dist_2w if hasattr(s, "in_dist_2w") else s.get("dist_2w", False),
+            "score_breakdown": s.breakdown if hasattr(s, "breakdown") else s.get("score_breakdown", {}),
+        }
+        sell_summary.append(entry)
+
+    user_message = {
+        "analysis_date": analysis_date,
+        "caution_symbols": list(caution_symbols),
+        "sell_candidates_summary": sell_summary,
+        "dividend_history": dividend_history or [],
+    }
+
+    return SELL_CAUTION_SYSTEM_PROMPT, json.dumps(user_message, ensure_ascii=False, default=str)
