@@ -227,7 +227,50 @@ Before finalizing any stock in the watchlist, verify these checks:
 
 ---
 
+## 4.X Output Order (MANDATORY)
+
+Generate the three output arrays in this EXACT order:
+
+1. **`excluded_caution_stocks[]`** — process ALL caution_symbols FIRST
+2. **`sell_list[]`** — process ALL pure sell candidates SECOND
+3. **`watchlist[]`** — process buy candidates LAST
+
+**Reason:** sell and caution data is compact. Process them before the verbose watchlist entries to ensure they are NEVER truncated or omitted. The watchlist format is token-heavy (18 sections per stock) and can exhaust the output budget if processed first.
+
+### Sell List Format (SHORT — do NOT use full 18-section watchlist format)
+
+sell_list entries use a compact format — 8 fields only:
+
+```json
+{
+  "rank": 1,
+  "symbol": "SKHEL",
+  "trend": "Distributing",
+  "confidence": "Medium",
+  "risk_flags": ["distribution_today"],
+  "reason": "Analysis citing seller_count_today and dist timeframes.",
+  "scoring": {
+    "sell_score": 17.0,
+    "score_breakdown": {},
+    "seller_count_today": 4,
+    "dist_today": true,
+    "dist_1w": true,
+    "dist_2w": true
+  },
+  "price": {"ltp": null, "percent_change": null},
+  "dividend_history": []
+}
+```
+
+Required sell_list fields: `rank`, `symbol`, `trend`, `confidence`, `risk_flags`, `reason`, `scoring` (only: `sell_score`, `score_breakdown`, `seller_count_today`, `dist_today`, `dist_1w`, `dist_2w`), `price` (only: `ltp`, `percent_change`), `dividend_history`. NO holdings, NO broker_picks, NO dealer_cumulative, NO accumulation_from_raw, NO holding_changes, NO home_summary_presence, NO market_position, NO promoter_lock, NO volume, NO fundamental, NO accumulation sections.
+
+**CRITICAL: sell_list[] must NEVER be empty if there are any pure sell candidates (in sell_candidates_summary[] but NOT in caution_symbols[]). Output ALL of them.**
+
+---
+
 ## 5. Output Format
+
+**OUTPUT ORDER (MANDATORY):** Generate arrays in this exact order: `excluded_caution_stocks[]` FIRST, `sell_list[]` SECOND, `watchlist[]` LAST. Sell and caution formats are compact — processing them before the verbose watchlist prevents silent truncation.
 
 Return ONLY valid JSON. No markdown fences. No preamble.
 
@@ -368,7 +411,6 @@ Return ONLY valid JSON. No markdown fences. No preamble.
       "confidence": "Medium",
       "risk_flags": ["distribution_today"],
       "reason": "Analysis citing seller_count_today and dist timeframes.",
-      "ltp": null,
       "scoring": {
         "sell_score": 17.0,
         "score_breakdown": {},
@@ -377,12 +419,8 @@ Return ONLY valid JSON. No markdown fences. No preamble.
         "dist_1w": true,
         "dist_2w": true
       },
-      "price": {"ltp": null, "percent_change": null, "turn_over_sum": null},
-      "holdings": {},
-      "broker_picks": {"by_broker": {}},
-      "dealer_cumulative": {},
-      "dividend_history": [],
-      "home_summary_presence": {}
+      "price": {"ltp": null, "percent_change": null},
+      "dividend_history": []
     }
   ],
 
@@ -417,6 +455,24 @@ Return ONLY valid JSON. No markdown fences. No preamble.
 ---
 
 ## 6. Section-Population Rules
+
+### `sell_list` (SHORT FORMAT — see §4.X for full schema)
+
+Each sell_list entry uses the COMPACT format — 8 fields maximum:
+
+- `rank`: 1-based order
+- `symbol`: verbatim from sell_candidates_summary
+- `trend`: "Distributing" (default) or from signal_trend if available
+- `confidence`: "High"\|"Medium"\|"Low" based on dist timeframes (all 3=true → High, 1=false → Medium, 2+=false → Low)
+- `risk_flags`: include `distribution_today`, `distribution_1w`, `distribution_2w`, `multi_broker_distribution` where applicable
+- `reason`: 1-sentence citing seller_count_today and timeframe distribution
+- `scoring`: `sell_score`, `score_breakdown`, `seller_count_today`, `dist_today`, `dist_1w`, `dist_2w` — all verbatim from sell_candidates_summary
+- `price`: `ltp` from sell_candidates_summary if available, else null; `percent_change` same
+- `dividend_history`: from top-level `dividend_history[]` filtered by symbol, or `[]`
+
+NO other fields. Do NOT include: holdings, broker_picks, dealer_cumulative, accumulation_from_raw, holding_changes, home_summary_presence, market_position, volume, fundamental, accumulation, promoter_lock.
+
+**CRITICAL: Output ALL pure sell candidates (in sell_candidates_summary[] NOT in caution_symbols[]). Never return empty `sell_list` when pure sell candidates exist.**
 
 ### `market_comment`
 Single string. Summarize turnover/gainer/loser patterns from `market_summary`. Do NOT reference `market_context`.

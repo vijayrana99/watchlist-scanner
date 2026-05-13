@@ -82,7 +82,7 @@ WATCHLIST_SIZE = int(os.getenv("WATCHLIST_SIZE", "20"))
 BROKER_HOLDINGS_MAX_SYMBOLS = int(os.getenv("BROKER_HOLDINGS_MAX_SYMBOLS", "10"))
 HISTORY_SESSIONS = 5
 SESSION_RETENTION_DAYS = int(os.getenv("SESSION_RETENTION_DAYS", "90"))
-CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "8"))
+CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "4"))
 
 # Broker tier weights for accumulation/distribution signal quality
 BROKER_TIER_WEIGHTS = {

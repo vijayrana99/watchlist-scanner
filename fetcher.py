@@ -152,7 +152,7 @@ def _load_fsk_from_cookies() -> str:
         return ""
 
 
-async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] | None = None, _cf_retries: int = 0) -> tuple[int, Any]:
+async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] | None = None, _cf_retries: int = 0, _pipe_retries: int = 0) -> tuple[int, Any]:
     """
     Uses the authenticated page's native fetch.
 
@@ -169,8 +169,9 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
             "X-Requested-With": "XMLHttpRequest",
         }
 
-    result = await _BROWSER_PAGE.evaluate(
-        """async ({path, params, headers}) => {
+    try:
+        result = await _BROWSER_PAGE.evaluate(
+            """async ({path, params, headers}) => {
             const url = new URL(path, window.location.origin);
             for (const [key, value] of Object.entries(params)) {
                 url.searchParams.set(key, value);
@@ -185,8 +186,18 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
                 text: await response.text(),
             };
         }""",
-        {"path": path, "params": params, "headers": headers},
-    )
+            {"path": path, "params": params, "headers": headers},
+        )
+    except Exception as e:
+        msg = str(e)
+        # Browser pipe closed (EPIPE / TargetClosed) — retry once after short sleep
+        if (_pipe_retries < 1 and
+                ("EPIPE" in msg or "Target closed" in msg or "Connection closed" in msg or
+                 "Target page, context or browser has been closed" in msg)):
+            logger.warning(f"Browser pipe error for {path}: {msg[:80]} — retrying after 2s...")
+            await asyncio.sleep(2)
+            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries, _pipe_retries=_pipe_retries + 1)
+        raise
 
     if result["status"] == 200:
         try:

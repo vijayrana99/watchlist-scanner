@@ -990,6 +990,18 @@ async def main():
             )
             buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
+            logger.info(f"[from-compiled] Caution symbols ({len(caution_symbols)}): {sorted(caution_symbols)}")
+            if caution_symbols:
+                logger.warning(
+                    "[from-compiled] Caution list may differ from full pipeline run "
+                    "due to compact-to-dict conversion differences (Gap #10). "
+                    "If stocks like BARUN/NICA/ULHC appear as buy candidates here "
+                    "but were flagged as caution on --force, the root cause is "
+                    "array-to-dict conversion in _load_compiled_accum_dist() "
+                    "losing broker-symbol associations. Compare against --force output "
+                    "before trusting --from-compiled caution lists."
+                )
+
             logger.info(f"[from-compiled] Sending to model: {config.OPENROUTER_MODEL}")
 
         elif not fetch_steps:
