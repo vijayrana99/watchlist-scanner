@@ -204,12 +204,15 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
         except Exception as e:
             logger.warning(f"Page reload failed for {path}: {e} — sleeping instead")
             await asyncio.sleep(10)
+        # Re-apply stealth after reload (page reload wipes injected scripts)
+        from login import apply_stealth, wait_for_cloudflare
+        await apply_stealth(_BROWSER_PAGE)
+        await wait_for_cloudflare(_BROWSER_PAGE, timeout_ms=15000)
         # Try clicking Turnstile checkbox if present after reload
         from login import _click_turnstile_checkbox
         await _click_turnstile_checkbox(_BROWSER_PAGE)
-        await asyncio.sleep(3)
         # Retry after reload/sleep
-        logger.info(f"Retrying fetch of {path} after Cloudflare wait...")
+        logger.info(f"Retrying fetch of {path} after Cloudflare resolution...")
         return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
 
     return result["status"], result["text"]
@@ -734,12 +737,12 @@ async def fetch_tearsheet_inertia(symbol: str) -> dict:
         logger.warning(f"Tearsheet Inertia [{symbol}]: HTTP {status}")
         return {}
 
-    props = data.get("props", {})
-    stock_info = props.get("stock_info", {})
-    master = stock_info.get("master_data", {})
-    score_board = props.get("scoreBoard", {})
-    latest_price = stock_info.get("latest_todayprice", {})
-    general_info = stock_info.get("general_info", {})
+    props = data.get("props") or {}
+    stock_info = props.get("stock_info") or {}
+    master = stock_info.get("master_data") or {}
+    score_board = props.get("scoreBoard") or {}
+    latest_price = stock_info.get("latest_todayprice") or {}
+    general_info = stock_info.get("general_info") or {}
 
     result: dict = {}
 

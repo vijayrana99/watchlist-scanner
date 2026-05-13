@@ -618,12 +618,14 @@ async def main():
             logger.debug(f"Fetching broker holdings for {len(holding_symbols)} symbol(s)...")
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
+                await login.wait_for_cloudflare(page, timeout_ms=15000)
             except Exception as e:
                 logger.warning(f"Could not open broker holding page: {e}")
             broker_holdings = {}
             for symbol in holding_symbols:
                 try:
                     await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
+                    await login.wait_for_cloudflare(page, timeout_ms=15000)
                     await fetcher.human_delay(2.0, 5.0)
                 except Exception as e:
                     logger.warning(f"Failed to navigate for {symbol}: {e}")
@@ -648,6 +650,7 @@ async def main():
             logger.debug(f"Fetching dividend history for {len(watchlist_symbols)} symbol(s)...")
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/dividend-book/book-trend", wait_until="domcontentloaded")
+                await login.wait_for_cloudflare(page, timeout_ms=15000)
                 await fetcher.human_delay(1.5, 3.0)
                 all_div = await fetcher.fetch_dividend_history()
                 raw_data["dividend_history"] = [item for item in all_div if item.get("symbol") in watchlist_symbols]
@@ -660,6 +663,7 @@ async def main():
             logger.debug("Fetching promoter lock-in information...")
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/promoter-lock", wait_until="domcontentloaded")
+                await login.wait_for_cloudflare(page, timeout_ms=15000)
                 await fetcher.human_delay(1.5, 3.0)
                 all_lock = await fetcher.fetch_promoter_lock()
                 six_months = datetime.now() + timedelta(days=182)
@@ -682,6 +686,7 @@ async def main():
             logger.debug(f"Fetching dealer cumulative for {len(fund_symbols)} symbol(s)...")
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/dealers/cumulative", wait_until="domcontentloaded")
+                await login.wait_for_cloudflare(page, timeout_ms=15000)
             except Exception as e:
                 logger.warning(f"Could not open dealer cumulative page: {e}")
             dealer_cumulative = {}
