@@ -116,8 +116,12 @@ def score_buy_candidates(
         s.broker_count_buying = len(buyers)
         s.score += 5
         s.breakdown["accum_today"] = 5
-        if len(buyers) > 1:
-            bonus = (len(buyers) - 1) * 3
+        weighted_count = sum(
+            config.BROKER_TIER_WEIGHTS.get(str(bid), config.DEFAULT_BROKER_WEIGHT)
+            for bid in buyers
+        )
+        if weighted_count > 1:
+            bonus = int((weighted_count - 1) * 3)
             s.score += bonus
             s.breakdown["multi_broker_today"] = bonus
 
@@ -183,6 +187,14 @@ def score_buy_candidates(
             s.upper_circuit_last_3d = True
             s.score -= 2
             s.breakdown["penalty_upper_circuit"] = -2
+        # Signal reversal: was accumulating in 2w but now distributing today
+        if s.in_accum_2w and s.in_dist_today:
+            s.score -= 4
+            s.breakdown["signal_reversal"] = -4
+        # Trend confirmation: accumulating across all 3 timeframes
+        if s.in_accum_today and s.in_accum_1w and s.in_accum_2w:
+            s.score += 3
+            s.breakdown["trend_confirmation"] = 3
 
     if financials:
         for symbol in list(scores.keys()):
@@ -193,7 +205,7 @@ def score_buy_candidates(
             if eps is not None and eps > 0:
                 s.score += 1
                 s.breakdown["pos_eps"] = 1
-            if pe is not None and 0 < pe < 30:
+            if pe is not None and 0 < pe < config.PE_BUY_MAX:
                 s.score += 1
                 s.breakdown["pe_reasonable"] = 1
 
@@ -234,8 +246,12 @@ def score_sell_candidates(
         s.broker_count_selling = len(sellers)
         s.score += 5
         s.breakdown["dist_today"] = 5
-        if len(sellers) > 1:
-            bonus = (len(sellers) - 1) * 3
+        weighted_count = sum(
+            config.BROKER_TIER_WEIGHTS.get(str(bid), config.DEFAULT_BROKER_WEIGHT)
+            for bid in sellers
+        )
+        if weighted_count > 1:
+            bonus = int((weighted_count - 1) * 3)
             s.score += bonus
             s.breakdown["multi_broker_dist"] = bonus
 
@@ -287,7 +303,7 @@ def score_sell_candidates(
             if eps is not None and eps <= 0:
                 s.score += 1
                 s.breakdown["neg_eps"] = 1
-            if pe is not None and pe > 50:
+            if pe is not None and pe > config.PE_SELL_MIN:
                 s.score += 1
                 s.breakdown["pe_high"] = 1
 

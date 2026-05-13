@@ -130,6 +130,14 @@ All distribution candidates:
 **`raw_snapshot.nepse_index`** — float or null (currently null)
 **`raw_snapshot.nepse_change_pct`** — float or null (currently null)
 
+### 2.9 `broker_flips[]` (top-level)
+
+Detected broker position reversals vs the most recent prior session:
+- Format: `[{broker_id, symbol, from: "selling"|"buying", to: "buying"|"selling"}]`
+- A top-tier broker (58, 42, 34) reversing from selling to buying is a strong bullish signal
+- A top-tier broker reversing from buying to selling is a strong bearish signal
+- Reference broker flips in your reason field where applicable
+
 ---
 
 ## 3. Classification Logic
@@ -140,7 +148,47 @@ All distribution candidates:
 
 ---
 
+## 3.5 Broker Significance
+
+Broker market influence is not uniform. Weight signals accordingly:
+
+| Tier | Broker IDs | Influence | Multiplier |
+|------|-----------|-----------|------------|
+| 1 (Top) | 58, 42, 34 | Highest market share and price impact | 2× |
+| 2 (Mid) | 45, 57, 49, 17 | Significant but below tier-1 | 1.5× |
+| 3 (Standard) | 39, 38, 48 | Standard brokerage houses | 1× |
+
+When evaluating accumulation or distribution strength:
+- 1 tier-1 broker accumulating >10% of a stock's turnover is equivalent in significance to 3+ standard brokers combined
+- Always note specific broker IDs in your reason field (e.g. "Broker 58 accumulating 12.15% is a strong institutional signal")
+- A broker_flip from a tier-1 broker (selling→buying) is a strong bullish signal; (buying→selling) is a strong bearish signal
+
+---
+
 ## 4. Ranking Rules
+
+### 4.0 Confidence Rating Criteria
+
+Assign `confidence` (High/Medium/Low) based on these objective criteria:
+
+**High** — ALL must be true:
+- Accumulation in 2+ timeframes (today + at least 1w or 2w)
+- `buyer_count_today >= 2`
+- `sessions_5 >= 3`
+- No `distribution_today`, `distribution_1w`, or `distribution_2w`
+
+**Medium** — ANY:
+- Accumulation today only (single timeframe) but with `multi_broker_today` in score_breakdown
+- `buyer_count_today == 1` with multi-timeframe confirmation (1w or 2w)
+- Conflicting dealer_cumulative signals across periods
+- `sessions_5` between 1-2
+
+**Low** — ANY:
+- `penalty_dist_today` key is present in score_breakdown
+- `sell_score >= 15` (despite being a buy candidate)
+- No holdings data AND no dealer data
+- `sessions_5 == 0` (new signal, no history)
+- `signal_reversal` flag present in score_breakdown
 
 ### Buy Watchlist (up to 8 stocks)
 
@@ -155,6 +203,27 @@ Rank higher: dist_today+1w+2w all true, high seller_count_today, high multi_brok
 ### Excluded (caution_symbols)
 
 All pre-flagged. Rank by sell_score descending.
+
+### Cross-Signal Verification (mandatory for every buy candidate)
+
+Before finalizing any stock in the watchlist, verify these checks:
+
+**Check 1 — Dealer Confirmation:**
+- Does dealer_cumulative show net buying (positive values) in at least 1 period?
+- If ALL periods show net selling: downgrade confidence 1 level and add `dealer_contra` to risk_flags
+
+**Check 2 — Broker Pick Consistency:**
+- Does the accumulating broker also appear in `broker_picks` for the same symbol in any period?
+- If no broker_picks confirmation exists: note `no_pick_confirmation` in reason field
+
+**Check 3 — Recency Priority:**
+- If `accum_2w` is non-null AND `dist_today` is true: this is a REVERSAL signal
+- Weight today's distribution 3× over the 2-week accumulation for ranking decisions
+- Look for `signal_reversal` in score_breakdown — if present, remove from watchlist
+
+**Combined verdict:**
+- If 2 of 3 checks fail → set `confidence` to Low regardless of buy score
+- If all 3 checks fail → remove stock from watchlist entirely
 
 ---
 
@@ -468,6 +537,10 @@ Include ALL that apply. `dist_today/dist_1w/dist_2w` are JSON booleans:
 | `no_dealer_data` | No dealer_cumulative data available |
 | `promoter_lock_ending_soon` | end_of_lock_period within 90 days of analysis_date |
 | `high_promoter_holding` | promoter_holding > 0.70 |
+| `dealer_contra` | All dealer_cumulative periods show net selling for a buy candidate |
+| `no_pick_confirmation` | Accumulating broker does NOT appear in broker_picks for this symbol |
+| `broker_flip_bullish` | Top-tier broker (58/42/34) flip detected: selling→buying (add to watchlist candidates) |
+| `broker_flip_bearish` | Top-tier broker (58/42/34) flip detected: buying→selling (strong bearish) |
 
 ---
 

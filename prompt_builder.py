@@ -47,6 +47,7 @@ def build_payload(
     dealer_cumulative: dict = None,
     price_performance: dict = None,
     financial_statements: dict = None,
+    broker_flips: list = None,
 ) -> tuple:
     """
     Builds the system prompt string and user message JSON string for OpenRouter.
@@ -164,6 +165,7 @@ def build_payload(
         "accumulation_candidates": accumulation_candidates,
         "sell_candidates_summary": sell_candidates_summary,
         "broker_picks": broker_picks,
+        "broker_flips": broker_flips or [],
         "dividend_history": dividend_list,
         "top_gainers": gainers_list,
         "top_volume": volume_list,

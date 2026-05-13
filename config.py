@@ -77,12 +77,24 @@ OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "minimax/minimax-m2.5:free")
 OPENROUTER_MAX_TOKENS = int(os.getenv("OPENROUTER_MAX_TOKENS", "8000"))
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 
-PRE_FILTER_TOP_N = int(os.getenv("PRE_FILTER_TOP_N", "30"))
+PRE_FILTER_TOP_N = int(os.getenv("PRE_FILTER_TOP_N", "50"))
 WATCHLIST_SIZE = int(os.getenv("WATCHLIST_SIZE", "20"))
 BROKER_HOLDINGS_MAX_SYMBOLS = int(os.getenv("BROKER_HOLDINGS_MAX_SYMBOLS", "10"))
 HISTORY_SESSIONS = 5
 SESSION_RETENTION_DAYS = int(os.getenv("SESSION_RETENTION_DAYS", "90"))
 CONCURRENCY_LIMIT = int(os.getenv("CONCURRENCY_LIMIT", "8"))
+
+# Broker tier weights for accumulation/distribution signal quality
+BROKER_TIER_WEIGHTS = {
+    "58": 2.0, "42": 2.0, "34": 2.0,           # Tier 1 — highest influence
+    "45": 1.5, "57": 1.5, "49": 1.5, "17": 1.5,  # Tier 2 — significant
+    "39": 1.0, "38": 1.0, "48": 1.0,           # Tier 3 — standard
+}
+DEFAULT_BROKER_WEIGHT = 0.5  # for brokers outside the top 10
+
+# PE ratio thresholds — aligned between scorer and AI
+PE_BUY_MAX = 30     # above this, buy scorer bonus (+1) doesn't apply
+PE_SELL_MIN = 40    # above this, sell scorer bonus (+1) applies; matches AI high_pe risk flag
 
 API_HEADERS = {
     "Accept": "application/json, text/plain, */*",

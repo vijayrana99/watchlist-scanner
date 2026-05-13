@@ -263,9 +263,15 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
 
 
 def _build_helper_sets(raw_data):
+    TOP_VOLUME_N = 30
     top_volume_symbols = set()
     if isinstance(raw_data.get("top_volume"), list):
-        for item in raw_data["top_volume"]:
+        vol_sorted = sorted(
+            raw_data["top_volume"],
+            key=lambda x: float(x.get("turn_over_sum", 0) or 0),
+            reverse=True,
+        )
+        for item in vol_sorted[:TOP_VOLUME_N]:
             if isinstance(item, dict) and item.get("symbol"):
                 top_volume_symbols.add(item["symbol"])
     top_gainer_symbols = set()
@@ -297,6 +303,70 @@ def _build_market_summary_by_symbol(raw_data):
                     "net_positive": (buy_qty > sell_qty) if (buy_qty or sell_qty) else None,
                 }
     return market_summary_by_symbol
+
+
+def _build_supply_events(div_history, promo_lock, analysis_date):
+    """Populate supply_events_by_symbol from dividend and promoter lock data."""
+    supply = {}
+    ref_date = datetime.strptime(analysis_date, "%Y-%m-%d")
+
+    for record in (div_history or []):
+        sym = record[0] if isinstance(record, list) else record.get("symbol", "")
+        calc_raw = record[7] if isinstance(record, list) else record.get("calc_date", "")
+        if not sym or not calc_raw:
+            continue
+        try:
+            ev_date = datetime.strptime(str(calc_raw)[:10], "%Y-%m-%d")
+        except ValueError:
+            continue
+        days = (ev_date - ref_date).days
+        if 0 <= days <= 30:
+            s = supply.setdefault(sym, {"within_15d": False, "within_30d": False, "events": []})
+            if days <= 15:
+                s["within_15d"] = True
+            if days <= 30:
+                s["within_30d"] = True
+            s["events"].append({"type": "dividend_record", "date": str(calc_raw)[:10], "days_away": days})
+
+    for record in (promo_lock or []):
+        sym = record[0] if isinstance(record, list) else record.get("symbol", "")
+        expiry = record[4] if isinstance(record, list) else record.get("end_of_lock_period", "")
+        if not sym or not expiry:
+            continue
+        try:
+            ev_date = datetime.strptime(str(expiry)[:10], "%Y-%m-%d")
+        except ValueError:
+            continue
+        days = (ev_date - ref_date).days
+        if 0 <= days <= 30:
+            s = supply.setdefault(sym, {"within_15d": False, "within_30d": False, "events": []})
+            if days <= 15:
+                s["within_15d"] = True
+            if days <= 30:
+                s["within_30d"] = True
+            s["events"].append({"type": "promoter_lock_expiry", "date": str(expiry)[:10], "days_away": days})
+
+    return supply
+
+
+def _build_upper_circuits(gainer_loser):
+    """Detect stocks at upper circuit from gainer_loser compact.
+    Upper circuit = ~10% daily gain. Same-day detection only — does not
+    do 3-day lookback (would require per-symbol price_summary latency).
+    """
+    circuits = set()
+    if not isinstance(gainer_loser, dict):
+        return circuits
+    for row in (gainer_loser.get("gainers") or []):
+        if not isinstance(row, list) or len(row) < 5:
+            continue
+        pct = row[4]
+        try:
+            if float(pct) >= 9.9:
+                circuits.add(str(row[0]))
+        except (ValueError, TypeError):
+            pass
+    return circuits
 
 
 def _load_raw_data_from_files(date_str):
@@ -495,8 +565,25 @@ async def main():
         dist_2w = raw_data["top_distribution"].get("2_week", {})
 
         past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-        supply_events_by_symbol = {}
+        supply_events_by_symbol = _build_supply_events(
+            raw_data.get("dividend_history", []),
+            raw_data.get("promoter_lock", []),
+            date_str,
+        )
         upper_circuits = set()
+        for item in (raw_data.get("top_gainers") or []):
+            sym = None; pct = 0
+            if isinstance(item, dict):
+                sym = item.get("symbol", "")
+                pct = (item.get("todayprice") or {}).get("percent_change", 0)
+            elif isinstance(item, list) and len(item) >= 5:
+                sym = str(item[0]) if item[0] else ""
+                pct = item[4]
+            try:
+                if sym and float(pct) >= 9.9:
+                    upper_circuits.add(sym)
+            except (ValueError, TypeError):
+                pass
 
         init_buy = scorer.score_buy_candidates(
             accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
@@ -779,17 +866,17 @@ async def main():
             dist_2w = pk["dist_2w"]
             top_gainers = pk["top_gainers"]
             top_losers = pk["top_losers"]
-            top_volume = pk["top_volume"]
-            home_summary = pk["home_summary"]
-            dividend_history = pk["dividend_history"]
-            promoter_lock = pk["promoter_lock"]
-            broker_holdings = pk["broker_holdings"]
-            dealer_cumulative = pk["dealer_cumulative"]
-            price_performance_by_symbol = pk["price_performance"]
-            financial_statements_by_symbol = pk["financial_statements"]
-            financials_by_symbol = pk["financials_by_symbol"]
-            w52_by_symbol = pk["w52_by_symbol"]
-            sector_by_symbol = pk["sector_by_symbol"]
+            top_volume = pk.get("top_volume") or []
+            home_summary = pk.get("home_summary") or {}
+            dividend_history = pk.get("dividend_history") or []
+            promoter_lock = pk.get("promoter_lock") or []
+            broker_holdings = pk.get("broker_holdings") or {}
+            dealer_cumulative = pk.get("dealer_cumulative") or {}
+            price_performance_by_symbol = pk.get("price_performance") or {}
+            financial_statements_by_symbol = pk.get("financial_statements") or {}
+            financials_by_symbol = pk.get("financials_by_symbol") or {}
+            w52_by_symbol = pk.get("w52_by_symbol") or {}
+            sector_by_symbol = pk.get("sector_by_symbol") or {}
             buy_candidates = []
             sell_candidates = []
             caution_symbols = []
@@ -810,7 +897,11 @@ async def main():
             logger.info(f"[from-compiled] NEPSE: {nepse_index_val} ({nepse_change_pct_val}%)")
             market_summary_by_symbol = {}
             history_by_symbol = {}
-            supply_events_by_symbol = {}
+            supply_events_by_symbol = _build_supply_events(
+                dividend_history,  # may be compact or dict — helper handles both
+                promoter_lock,     # may be compact or dict — helper handles both
+                date_str,
+            )
 
             # Convert compact dividend_history [symbol, fy, bonus, cash, total, ...] → dicts
             _div_schema = ["symbol", "fiscal_year", "bonus", "cash", "total",
@@ -856,6 +947,13 @@ async def main():
             top_gainer_symbols = {item[0] for item in top_gainers if isinstance(item, list) and item}
             top_loser_symbols = {item[0] for item in top_losers if isinstance(item, list) and item}
             upper_circuits = set()
+            for item in (top_gainers or []):
+                if isinstance(item, list) and len(item) >= 5:
+                    try:
+                        if float(item[4] or 0) >= 9.9:
+                            upper_circuits.add(str(item[0]))
+                    except (ValueError, TypeError):
+                        pass
 
             # --- Scoring ---
             past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
@@ -933,8 +1031,25 @@ async def main():
             dist_2w = raw_data["top_distribution"].get("2_week", {})
 
             past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-            supply_events_by_symbol = {}
+            supply_events_by_symbol = _build_supply_events(
+                raw_data.get("dividend_history", []),
+                raw_data.get("promoter_lock", []),
+                date_str,
+            )
             upper_circuits = set()
+            for item in (raw_data.get("top_gainers") or []):
+                sym = None; pct = 0
+                if isinstance(item, dict):
+                    sym = item.get("symbol", "")
+                    pct = (item.get("todayprice") or {}).get("percent_change", 0)
+                elif isinstance(item, list) and len(item) >= 5:
+                    sym = str(item[0]) if item[0] else ""
+                    pct = item[4]
+                try:
+                    if sym and float(pct) >= 9.9:
+                        upper_circuits.add(sym)
+                except (ValueError, TypeError):
+                    pass
 
             init_buy = scorer.score_buy_candidates(
                 accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
@@ -1062,6 +1177,7 @@ async def main():
             dealer_cumulative=raw_data.get("dealer_cumulative"),
             price_performance=price_performance_by_symbol,
             financial_statements=financial_statements_by_symbol,
+            broker_flips=broker_flips,
         )
 
         # Save compiled.json
