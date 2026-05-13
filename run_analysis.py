@@ -39,6 +39,7 @@ import prompt_builder
 import ai_client
 import output
 import output_manager
+import output_validator
 import compiler
 import consolidator
 
@@ -1200,6 +1201,23 @@ async def main():
         logger.info("Calling AI for analysis...")
         try:
             watchlist_data = await ai_client.call_ai(system_prompt, user_message)
+
+            # Post-parse validation
+            watchlist_data = output_validator.validate(
+                watchlist_data,
+                {
+                    "sell_candidates": [
+                        {"symbol": s.symbol, "score": s.score, "dist_today": s.in_dist_today,
+                         "dist_1w": s.in_dist_1w, "dist_2w": s.in_dist_2w,
+                         "seller_count_today": s.broker_count_selling}
+                        for s in sell_candidates
+                    ],
+                    "broker_holdings": raw_data.get("broker_holdings", {}),
+                    "dealer_cumulative": raw_data.get("dealer_cumulative", {}),
+                },
+                caution_symbols,
+            )
+
         except Exception as e:
             logger.error(f"AI call failed: {e}")
             logger.warning("Outputting pre-filter scored list (no AI analysis).")

@@ -163,6 +163,16 @@ When evaluating accumulation or distribution strength:
 - Always note specific broker IDs in your reason field (e.g. "Broker 58 accumulating 12.15% is a strong institutional signal")
 - A broker_flip from a tier-1 broker (selling→buying) is a strong bullish signal; (buying→selling) is a strong bearish signal
 
+### Broker Flip Rule (MANDATORY APPLICATION)
+
+`broker_flips[]` contains confirmed position reversals detected vs the prior session. For EVERY stock in watchlist and sell_list, you MUST check `broker_flips[]` for matches on that symbol.
+
+If a match is found:
+- **from "selling" to "buying"**: add `broker_flip_bullish` to risk_flags. Mention the broker ID, symbol, and flip direction in the stock's reason field. This is a strong bullish signal — rank this stock HIGHER than peers with equivalent scores.
+- **from "buying" to "selling"**: add `broker_flip_bearish` to risk_flags. Demote the stock by 2 ranks if it is in the watchlist. Mention the flip in the reason field.
+
+This check is NOT optional. If `broker_flips[]` is non-empty and a stock appears in your output, you must check for matches. Failure to apply broker flip flags is a correctness error.
+
 ---
 
 ## 4. Ranking Rules

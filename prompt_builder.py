@@ -124,6 +124,18 @@ def build_payload(
         }
         accumulation_candidates.append(entry)
 
+    # Detect duplicate accumulation strings across symbols (prompt_builder data bug check)
+    accum_today_map: dict[str, str] = {}
+    for candidate in accumulation_candidates:
+        accum = candidate.get("accum_today")
+        if accum and accum in accum_today_map:
+            logger.error(
+                f"[prompt_builder] DUPLICATE accum_today: {candidate['symbol']} has "
+                f"same accum string as {accum_today_map[accum]}: {accum[:80]}..."
+            )
+        elif accum:
+            accum_today_map[accum] = candidate["symbol"]
+
     # --- 2. sell_candidates_summary ---
     sell_candidates_summary = []
     for score in sell_candidates:
@@ -171,5 +183,9 @@ def build_payload(
         "top_volume": volume_list,
         "market_summary": home_summary or {},
     }
+
+    flip_count = len(broker_flips or [])
+    if flip_count:
+        logger.info(f"[prompt_builder] broker_flips in payload: {flip_count} flips")
 
     return SYSTEM_PROMPT, json.dumps(user_message, ensure_ascii=False, default=str)
