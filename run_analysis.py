@@ -1180,38 +1180,7 @@ async def main():
 
         # Build prompt
         today_str = date_str
-        logger.debug("Building AI prompt...")
-        system_prompt, user_message = prompt_builder.build_payload(
-            analysis_date=today_str,
-            nepse_index=raw_data.get("nepse_index"),
-            nepse_change_pct=raw_data.get("nepse_change_pct"),
-            buy_candidates=buy_candidates,
-            sell_candidates=sell_candidates,
-            caution_symbols=caution_symbols,
-            accum_today=raw_data["top_accumulation"].get("today", {}),
-            accum_1w=raw_data["top_accumulation"].get("1_week", {}),
-            accum_2w=raw_data["top_accumulation"].get("2_week", {}),
-            dist_today=raw_data["top_distribution"].get("today", {}),
-            dist_1w=raw_data["top_distribution"].get("1_week", {}),
-            dist_2w=raw_data["top_distribution"].get("2_week", {}),
-            market_summary_by_symbol=market_summary_by_symbol,
-            history_by_symbol=history_by_symbol,
-            financials_by_symbol=financials_by_symbol,
-            w52_by_symbol=w52_by_symbol,
-            supply_events_by_symbol=supply_events_by_symbol or {},
-            sector_by_symbol=sector_by_symbol,
-            top_gainers=raw_data.get("top_gainers", []),
-            top_losers=raw_data.get("top_losers", []),
-            top_volume=raw_data.get("top_volume", []),
-            home_summary=raw_data.get("home_summary", {}),
-            broker_registry=broker_registry,
-            dividend_history=raw_data.get("dividend_history"),
-            promoter_lock=raw_data.get("promoter_lock"),
-            dealer_cumulative=raw_data.get("dealer_cumulative"),
-            price_performance=price_performance_by_symbol,
-            financial_statements=financial_statements_by_symbol,
-            broker_flips=broker_flips,
-        )
+        logger.debug("Building AI prompts...")
 
         # Save compiled.json
         compiled = compiler.compile(date_str)
@@ -1234,7 +1203,7 @@ async def main():
                 analysis_date=today_str,
                 nepse_index=raw_data.get("nepse_index"),
                 nepse_change_pct=raw_data.get("nepse_change_pct"),
-                buy_candidates=buy_candidates,
+                buy_candidates=buy_candidates[:30],  # top 30 for Call B only (token budget, was 40)
                 sell_candidates=sell_candidates,
                 caution_symbols=caution_symbols,
                 accum_today=raw_data["top_accumulation"].get("today", {}),

@@ -8,6 +8,7 @@ Rules:
   - Save raw response to output/ for debugging if parsing fails.
 """
 
+import asyncio
 import json
 import re
 from datetime import datetime
@@ -39,18 +40,22 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
 
     for attempt in range(1, max_retries + 1):
         try:
-            logger.debug(
-                f"Calling OpenRouter API (attempt {attempt}/{max_retries}) "
-                f"- model: {config.OPENROUTER_MODEL}"
+            logger.info(
+                f"OpenRouter [{config.OPENROUTER_MODEL}] attempt {attempt}/{max_retries} "
+                f"— prompt: ~{len(system_prompt)+len(user_message)} chars"
             )
 
-            response = await client.chat.completions.create(
-                model=config.OPENROUTER_MODEL,
-                temperature=0.2,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
+            response = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=config.OPENROUTER_MODEL,
+                    temperature=0.2,
+                    timeout=120,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_message},
+                    ],
+                ),
+                timeout=180,
             )
 
             if not response.choices or not response.choices[0].message:
@@ -80,7 +85,6 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
                     f"OpenRouter API failed after {max_retries} attempts. "
                     f"Check output/ai_error_*.txt for details."
                 )
-            import asyncio
             await asyncio.sleep(10)
 
     raise Exception("AI call failed unexpectedly.")

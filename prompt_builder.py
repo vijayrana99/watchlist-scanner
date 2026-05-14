@@ -14,7 +14,7 @@ from scorer import StockScore
 import config
 import logger
 
-from system_prompt_v3_merged import SYSTEM_PROMPT  # noqa: E402
+from system_prompt_v3_merged import SYSTEM_PROMPT, BUY_SYSTEM_PROMPT  # noqa: E402
 
 
 
@@ -188,7 +188,13 @@ def build_payload(
     if flip_count:
         logger.info(f"[prompt_builder] broker_flips in payload: {flip_count} flips")
 
-    return SYSTEM_PROMPT, json.dumps(user_message, ensure_ascii=False, default=str)
+    user_message_json = json.dumps(user_message, ensure_ascii=False, default=str)
+
+    prompt_chars = len(BUY_SYSTEM_PROMPT) + len(user_message_json)
+    est_tokens = prompt_chars // 3
+    logger.info(f"[call_b] prompt chars: {prompt_chars}, est tokens: ~{est_tokens}")
+
+    return BUY_SYSTEM_PROMPT, user_message_json
 
 
 SELL_CAUTION_SYSTEM_PROMPT = """\
