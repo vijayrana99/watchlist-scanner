@@ -39,7 +39,14 @@ def build_payload(
 
     # Build stocks list from top_volume
     stocks = []
-    tv_data = top_volume.get("data", []) if isinstance(top_volume, dict) else []
+    if isinstance(top_volume, dict):
+        tv_data = top_volume.get("data", [])
+    elif isinstance(top_volume, list):
+        # Legacy format: [{symbol, ltp, percent_change, turn_over_sum}, ...]
+        tv_data = [[r.get("symbol"), r.get("ltp"), r.get("percent_change"), r.get("turn_over_sum")]
+                   for r in top_volume if isinstance(r, dict)]
+    else:
+        tv_data = []
     for rank, row in enumerate(tv_data, 1):
         if not isinstance(row, list) or len(row) < 4:
             continue
@@ -76,11 +83,26 @@ def build_payload(
         if perf:
             entry["price_performance"] = perf
         if bhc:
-            entry["broker_holding_changes"] = {
-                pd: {"top_buyers": bhc[pd].get("buy", [])[:3],
-                     "top_sellers": bhc[pd].get("sell", [])[:3]}
-                for pd in bhc if pd != "schema" and isinstance(bhc[pd], dict)
-            }
+            # broker_holding_changes may be compact {buy: [[...]], sell: [[...]]} or raw [{broker, value}, ...]
+            bhc_compact = {}
+            periods = ["one_day", "one_week", "one_month", "six_month"]
+            for pd in periods:
+                if pd in bhc and isinstance(bhc[pd], dict) and "buy" in bhc[pd]:
+                    # Compact format
+                    bhc_compact[pd] = {
+                        "buy": bhc[pd].get("buy", [])[:3],
+                        "sell": bhc[pd].get("sell", [])[:3],
+                    }
+                elif pd in bhc and isinstance(bhc[pd], list):
+                    # Raw API format: [{broker, value}, ...] and {pd}_asc for sells
+                    buys = [[e["broker"], e["value"]] for e in bhc[pd][:3] if isinstance(e, dict)]
+                    sells = []
+                    asc_key = f"{pd}_asc"
+                    if asc_key in bhc and isinstance(bhc[asc_key], list):
+                        sells = [[e["broker"], e["value"]] for e in bhc[asc_key][:3] if isinstance(e, dict)]
+                    bhc_compact[pd] = {"buy": buys, "sell": sells}
+            if bhc_compact:
+                entry["broker_holding_changes"] = bhc_compact
         if pl:
             entry["promoter_lock"] = pl
         if fs:

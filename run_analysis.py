@@ -31,8 +31,12 @@ from playwright.async_api import async_playwright
 import config
 import logger
 import login
+import fetcher
+import scorer
 import history
 import session_store
+import prompt_builder
+import ai_client
 import output
 import output_manager
 import compiler
