@@ -132,14 +132,13 @@ python run_analysis.py --force                             # ignore cached files
 29. **Price performance** — per candidate: `/sastoshare/tearsheet/filter/price-performance?symbol=XXX`
 30. **Financial statements** — per candidate: `/sastoshare/tearsheet/filter/financials?symbol=XXX`
 
-**Subtotal: up to 50 broker holding calls + 5 calls per watchlist candidate (dealer + fundamentals + price summary + price performance + financials).**
+**Subtotal: up to 100 broker holding calls + 5 calls per top-turnover stock.**
 
 ### 3.6 AI Analysis
 31. Build structured payload (`prompt_builder.py`):
-   - System prompt: loaded from `system_prompt.py` (~17,700 chars)
-   - User message: JSON with all aggregated data (accumulation flows, broker picks, holdings, dealer cumulative, fundamentals, financials, promoter lock, market context, history, etc. — dividend history, top_gainers, top_losers removed)
-32. Save pre-AI payloads to `output/` (JSON + TOON archives).
-33. Call OpenRouter (`openrouter.ai/api/v1`) — up to 3 retries on failure.
+   - System prompt: loaded from `system_prompt.py` (~3 KB)
+   - User message: top 20 turnover `stocks[]` with full per-stock data (price, fundamentals, 52-week high/low, broker holding changes, price performance, promoter lock, financial statements) + market context + home_summary
+32. Call OpenRouter — single call, AI ranks 1-20 by buy opportunity.
 34. Parse JSON response → extract `watchlist[]`, `sell_list[]`, `excluded_caution_stocks[]`.
 35. Fallback: if AI fails, use scored list from step 22.
 
@@ -416,3 +415,7 @@ CONCURRENCY_LIMIT=8
 | 2026-05-17 | **dealer_cumulative → broker_holding_changes**: Renamed everywhere — step name (`dealer`→`broker-holding-changes`), fetcher, compiler, consolidator, output_manager, prompt_builder, system_prompt, all docs. Compact format changed: per-period `{buy: [[broker, net_shares],...], sell: [...]}` instead of flat merged arrays. ~48% reduction per stock (1,522→791 chars). | AI agent |
 | 2026-05-17 | **price_performance filtered**: Now only includes top 20 turnover stocks in compiled.json. Down from 26→17 symbols (~35% reduction). | AI agent |
 | 2026-05-17 | **stock_financials compact + filtered**: New `compile_stock_financials()` creates compact intermediates (`stock_financials_{SYM}_compact.json`) with schema `[fiscal_year_value, fiscal_year, sector, particular, value]`. Keeps only the most recent fiscal year (excludes 72073). Added to consolidator and compiler. Down from ~5,971→611 records (90% reduction). | AI agent |
+| 2026-05-17 | **sector_growth removed from compiled.json**: Fetch and compact still run, but excluded from final payload. `compacts_expected` 12→11. | AI agent |
+| 2026-05-17 | **Top turnover filter applied**: `sector_by_symbol`, `financials_by_symbol`, `week_52_high_low` all filtered to top 20 turnover stocks only. | AI agent |
+| 2026-05-17 | **w52_by_symbol → week_52_high_low**: Renamed everywhere. Compacted to `{schema: ["symbol","high","low","dist_high_pct"], data: [[...]]}`. | AI agent |
+| 2026-05-17 | **AI prompt overhaul**: Removed accumulation_candidates/sell_candidates_summary/dual-call split/verifier/validator. Replaced with single prompt: top 20 turnover stocks with full per-stock data (fundamentals, 52w, broker holding changes, price performance, promoter lock, financial statements). AI ranks 1-20 by buy opportunity. `prompt_builder.py` simplified from 279→~100 lines. `system_prompt.py` 732→~70 lines. Removed `_fallback_watchlist`, `build_sell_caution_payload`, verifier/validator imports. | AI agent |

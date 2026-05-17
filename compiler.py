@@ -36,7 +36,7 @@ def _load_raw(date_str: str, filename: str) -> Any:
 def _build_financials(date_str: str) -> tuple[dict, dict, dict]:
     sector_by_symbol: dict[str, str] = {}
     financials_by_symbol: dict = {}
-    w52_by_symbol: dict = {}
+    week_52_high_low: dict = {}
     available = output_manager.list_available(date_str)
 
     fundamentals_raw: dict[str, dict] = {}
@@ -88,10 +88,10 @@ def _build_financials(date_str: str) -> tuple[dict, dict, dict]:
                     )
                 except (ValueError, ZeroDivisionError, TypeError):
                     pass
-            w52_by_symbol[sym] = {"high": fd.get("week_52_high"),
+            week_52_high_low[sym] = {"high": fd.get("week_52_high"),
                                    "low": fd.get("week_52_low"),
                                    "dist_high_pct": dist_pct}
-    return sector_by_symbol, financials_by_symbol, w52_by_symbol
+    return sector_by_symbol, financials_by_symbol, week_52_high_low
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -245,7 +245,6 @@ def compile(date_str: str) -> dict:
         "broker_holding_changes": _load_compact(date_str, "broker_holding_changes"),
         "price_summary":     _load_compact(date_str, "price_summary"),
         "price_performance": _load_compact(date_str, "price_performance"),
-        "sector_growth":     _load_compact(date_str, "sector_growth"),
     }
     loaded = sum(1 for v in compacts.values() if v is not None)
 
@@ -267,7 +266,6 @@ def compile(date_str: str) -> dict:
     dist = _dist_dict(compacts["top_distribution"])
     broker_holdings = _bh_dict(compacts["broker_holdings"])
     broker_holding_changes = _dc_dict(compacts["broker_holding_changes"])
-    sector_growth = _sg_dict(compacts["sector_growth"])
 
     # top_volume: extract from home_summary today data and compact
     top_volume_schema = ["symbol", "last_price", "percent_change", "turnover"]
@@ -293,7 +291,16 @@ def compile(date_str: str) -> dict:
     price_performance = {sym: data for sym, data in pp_all.items() if sym in top_turnover_symbols}
 
     # Financials from raw
-    sector_by_symbol, financials_by_symbol, w52_by_symbol = _build_financials(date_str)
+    sector_by_symbol, financials_by_symbol, week_52_high_low = _build_financials(date_str)
+    # Filter to top turnover stocks only
+    sector_by_symbol = {sym: sec for sym, sec in sector_by_symbol.items() if sym in top_turnover_symbols}
+    financials_by_symbol = {sym: fin for sym, fin in financials_by_symbol.items() if sym in top_turnover_symbols}
+    week_52_high_low = {sym: w52 for sym, w52 in week_52_high_low.items() if sym in top_turnover_symbols}
+    # Compact format: {schema, data}
+    w52_schema = ["symbol", "high", "low", "dist_high_pct"]
+    w52_data = [[sym, w52["high"], w52.get("low"), w52.get("dist_high_pct")]
+                for sym, w52 in sorted(week_52_high_low.items())]
+    week_52_high_low = {"schema": w52_schema, "data": w52_data}
 
     # Financial statements — top turnover stocks only, loaded from compact
     financial_statements: dict[str, Any] = {}
@@ -346,21 +353,13 @@ def compile(date_str: str) -> dict:
         "broker_holding_changes":        broker_holding_changes,
         "price_performance":        price_performance,
         "financial_statements":     financial_statements,
-        "sector_growth":            sector_growth,
         "sector_by_symbol":         sector_by_symbol,
         "financials_by_symbol":     financials_by_symbol,
-        "w52_by_symbol":            w52_by_symbol,
-        "market_summary_by_symbol": {},
-        "supply_events_by_symbol":  {},
-        "buy_candidates":   [],
-        "sell_candidates":  [],
-        "caution_symbols":  [],
-        "history_by_symbol": {},
-        "broker_registry":  {},
+        "week_52_high_low":            week_52_high_low,
     }
 
     logger.info(
-        f"[compiler] compiled.json: {loaded}/12 compacts loaded, "
+        f"[compiler] compiled.json: {loaded}/11 compacts loaded, "
         f"{len(financials_by_symbol)} symbols with financials"
     )
 
@@ -368,7 +367,7 @@ def compile(date_str: str) -> dict:
         "meta": {
             "date":             date_str,
             "compacts_loaded":  loaded,
-            "compacts_expected": 12,
+            "compacts_expected": 11,
             "_fetched_at":      _now_iso(),
         },
         "payload_kwargs": payload_kwargs,

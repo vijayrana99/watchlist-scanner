@@ -31,16 +31,10 @@ from playwright.async_api import async_playwright
 import config
 import logger
 import login
-import fetcher
-import scorer
-import session_store
 import history
-import prompt_builder
-import ai_client
+import session_store
 import output
 import output_manager
-import output_validator
-import verifier
 import compiler
 import consolidator
 
@@ -431,19 +425,6 @@ def _load_raw_data_from_files(date_str):
     return raw_data
 
 
-def _fallback_watchlist(buy_candidates, sell_candidates, caution_symbols, date_str):
-    return {
-        "analysis_date": date_str,
-        "market_comment": "AI analysis unavailable. Showing pre-filter scored list only.",
-        "watchlist": [
-            {"rank": i + 1, "symbol": s.symbol, "ltp": None, "score": s.score,
-             "trend": "Unknown", "risk_flags": ["ai_unavailable"]}
-            for i, s in enumerate(buy_candidates[:config.WATCHLIST_SIZE])
-        ],
-        "excluded_caution_stocks": [
-            {"symbol": s, "reason": "Appears in both lists."} for s in caution_symbols
-        ],
-    }
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -492,7 +473,7 @@ async def main():
     history_by_symbol = {}
     raw_data = {}
     financials_by_symbol = {}
-    w52_by_symbol = {}
+    week_52_high_low = {}
     sector_by_symbol = {}
     price_performance_by_symbol = {}
     financial_statements_by_symbol = {}
@@ -757,7 +738,7 @@ async def main():
                                         dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
                                     except (ValueError, ZeroDivisionError, TypeError):
                                         pass
-                                w52_by_symbol[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
+                                week_52_high_low[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
                             sector = fd.get("sector") or idata.get("sector")
                             if sector:
                                 sector_by_symbol[sym] = sector
@@ -953,7 +934,7 @@ async def main():
             price_performance_by_symbol = pk["price_performance"]
             financial_statements_by_symbol = pk["financial_statements"]
             financials_by_symbol = pk["financials_by_symbol"]
-            w52_by_symbol = pk["w52_by_symbol"]
+            week_52_high_low = pk["week_52_high_low"]
             sector_by_symbol = pk["sector_by_symbol"]
             buy_candidates = []
             sell_candidates = []
@@ -1235,7 +1216,7 @@ async def main():
                                 dist_pct = round((float(fd["week_52_high"]) - float(ltp_v)) / float(fd["week_52_high"]) * 100, 2)
                             except (ValueError, ZeroDivisionError, TypeError):
                                 pass
-                        w52_by_symbol[sym] = {"high": fd["week_52_high"], "low": fd.get("week_52_low"), "dist_high_pct": dist_pct}
+                        week_52_high_low[sym] = {"high": fd["week_52_high"], "low": fd.get("week_52_low"), "dist_high_pct": dist_pct}
 
                     sector = fd.get("sector") or idata.get("sector")
                     if sector:
@@ -1267,124 +1248,29 @@ async def main():
         compiled = compiler.compile(date_str)
         output_manager.save_json(compiled, date_str, "compiled.json", force=True)
 
-        # Call AI — split into Call A (sell+caution) and Call B (buy watchlist)
-        logger.info("Calling AI for analysis (split sell/caution + buy)...")
+        # Call AI — single call for buy ranking
+        logger.info("Calling AI for buy ranking...")
         try:
-            # --- Call A: Sell + Caution (small payload, runs first) ---
-            sell_system_prompt, sell_user_message = prompt_builder.build_sell_caution_payload(
-                analysis_date=today_str,
-                sell_candidates=sell_candidates,
-                caution_symbols=caution_symbols,
-                dividend_history=raw_data.get("dividend_history"),
-            )
-            sell_data = await ai_client.call_ai(sell_system_prompt, sell_user_message)
-
-            # --- Call B: Buy Watchlist (full payload, current prompt) ---
             buy_system_prompt, buy_user_message = prompt_builder.build_payload(
                 analysis_date=today_str,
                 nepse_index=raw_data.get("nepse_index"),
                 nepse_change_pct=raw_data.get("nepse_change_pct"),
-                buy_candidates=buy_candidates[:30],  # top 30 for Call B only (token budget, was 40)
-                sell_candidates=sell_candidates,
-                caution_symbols=caution_symbols,
-                accum_today=raw_data["top_accumulation"].get("today", {}),
-                accum_1w=raw_data["top_accumulation"].get("1_week", {}),
-                accum_2w=raw_data["top_accumulation"].get("2_week", {}),
-                dist_today=raw_data["top_distribution"].get("today", {}),
-                dist_1w=raw_data["top_distribution"].get("1_week", {}),
-                dist_2w=raw_data["top_distribution"].get("2_week", {}),
-                market_summary_by_symbol=market_summary_by_symbol,
-                history_by_symbol=history_by_symbol,
-                financials_by_symbol=financials_by_symbol,
-                w52_by_symbol=w52_by_symbol,
-                supply_events_by_symbol=supply_events_by_symbol or {},
-                sector_by_symbol=sector_by_symbol,
-                top_gainers=raw_data.get("top_gainers", []),
-                top_losers=raw_data.get("top_losers", []),
-                top_volume=raw_data.get("top_volume", []),
+                top_volume=raw_data.get("top_volume", {}),
                 home_summary=raw_data.get("home_summary", {}),
-                broker_registry=broker_registry,
-                dividend_history=raw_data.get("dividend_history"),
-                promoter_lock=raw_data.get("promoter_lock"),
-                broker_holding_changes=raw_data.get("broker_holding_changes"),
+                sector_by_symbol=sector_by_symbol,
+                financials_by_symbol=financials_by_symbol,
+                week_52_high_low=week_52_high_low,
                 price_performance=price_performance_by_symbol,
+                broker_holding_changes=raw_data.get("broker_holding_changes"),
+                promoter_lock=raw_data.get("promoter_lock"),
                 financial_statements=financial_statements_by_symbol,
-                broker_flips=broker_flips,
             )
             watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
 
-            # --- Merge Call A + Call B ---
-            watchlist_data["sell_list"] = sell_data.get("sell_list", [])
-            watchlist_data["excluded_caution_stocks"] = sell_data.get("excluded_caution_stocks", [])
-            if not watchlist_data.get("market_comment"):
-                watchlist_data["market_comment"] = sell_data.get("market_comment", "")
-
-            # Stage 3: Verification — challenge buy picks with bearish signals
-            if watchlist_data.get("watchlist"):
-                verification = await verifier.verify(
-                    proposed_watchlist=watchlist_data["watchlist"],
-                    sell_candidates=[
-                        {"symbol": s.symbol, "score": s.score,
-                         "sell_score": s.score, "dist_today": s.in_dist_today,
-                         "dist_1w": s.in_dist_1w, "dist_2w": s.in_dist_2w,
-                         "seller_count_today": s.broker_count_selling}
-                        for s in sell_candidates
-                    ],
-                    broker_holding_changes=raw_data.get("broker_holding_changes", {}),
-                    broker_flips=broker_flips,
-                    promoter_lock=raw_data.get("promoter_lock", []),
-                    analysis_date=date_str,
-                )
-
-                # Apply verification results
-                removed_symbols = {r if isinstance(r, str) else r.get("symbol", "")
-                                   for r in verification.get("removed", [])}
-                downgraded = {d if isinstance(d, str) else d.get("symbol", ""): d
-                             for d in verification.get("downgraded", [])}
-
-                watchlist_data["watchlist"] = [
-                    s for s in watchlist_data["watchlist"]
-                    if s.get("symbol") not in removed_symbols
-                ]
-                for s in watchlist_data["watchlist"]:
-                    sym = s.get("symbol")
-                    if sym in downgraded and isinstance(downgraded[sym], dict):
-                        s["confidence"] = downgraded[sym].get("new_confidence", "Low")
-                        s.setdefault("risk_flags", []).append("verifier_downgraded")
-
-                for r in verification.get("removed", []):
-                    if isinstance(r, dict):
-                        watchlist_data.setdefault("sell_list", []).append({
-                            "symbol": r.get("symbol", "?"),
-                            "rank": 0, "trend": "Distributing", "confidence": "High",
-                            "risk_flags": ["verifier_removed"],
-                            "reason": r.get("reason", "Removed by Stage 3 verifier"),
-                            "scoring": {"sell_score": 0, "score_breakdown": {}, "seller_count_today": 0,
-                                       "dist_today": True, "dist_1w": True, "dist_2w": False},
-                            "price": {"ltp": None, "percent_change": None},
-                            "dividend_history": [],
-                        })
-
-            # Post-parse validation
-            watchlist_data = output_validator.validate(
-                watchlist_data,
-                {
-                    "sell_candidates": [
-                        {"symbol": s.symbol, "score": s.score, "dist_today": s.in_dist_today,
-                         "dist_1w": s.in_dist_1w, "dist_2w": s.in_dist_2w,
-                         "seller_count_today": s.broker_count_selling}
-                        for s in sell_candidates
-                    ],
-                    "broker_holdings": raw_data.get("broker_holdings", {}),
-                    "broker_holding_changes": raw_data.get("broker_holding_changes", {}),
-                },
-                caution_symbols,
-            )
-
         except Exception as e:
             logger.error(f"AI call failed: {e}")
-            logger.warning("Outputting pre-filter scored list (no AI analysis).")
-            watchlist_data = _fallback_watchlist(buy_candidates, sell_candidates, caution_symbols, today_str)
+            logger.warning("Outputting empty watchlist (no AI analysis).")
+            watchlist_data = {"watchlist": [], "market_comment": f"AI call failed: {e}"}
 
         output_manager.save_json(watchlist_data, date_str, "watchlist.json", force=True)
 
@@ -1401,26 +1287,9 @@ async def main():
                 "nepse_index": raw_data.get("nepse_index"),
                 "nepse_change_pct": raw_data.get("nepse_change_pct"),
             },
-            "raw": {
-                "top_accumulation": raw_data["top_accumulation"],
-                "top_distribution": raw_data["top_distribution"],
-                "broker_picks": raw_data["broker_picks"],
-                "broker_holdings": raw_data["broker_holdings"],
-                "market_summary": raw_data.get("market_summary"),
-                "top_gainers": raw_data.get("top_gainers"),
-                "top_losers": raw_data.get("top_losers"),
-                "top_volume": raw_data.get("top_volume"),
-            },
-            "scored_candidates": {
-                "buy": [{"symbol": s.symbol, "score": s.score} for s in buy_candidates],
-                "sell": [{"symbol": s.symbol, "score": s.score} for s in sell_candidates],
-            },
-            "broker_flips": broker_flips,
-            "caution_symbols": caution_symbols,
             "output": watchlist_data,
         }
         session_store.save_session(session_data)
-        output.save_output(watchlist_data, session_data)
 
         logger.info("-" * 60)
         logger.success("Run complete.")
