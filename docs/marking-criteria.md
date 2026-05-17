@@ -94,7 +94,7 @@ Stocks flow through three classification levels:
 | 7 | `promoter_lock` | Tier 1 API | Lock-in expiry data |
 | 8 | `broker_picks` | Tier 2 API | Top buy/sell picks per broker |
 | 9 | `broker_holdings` | Tier 3 API | Per-symbol broker trade data |
-| 10 | `dealer_cumulative` | Tier 3 API | Per-symbol dealer net flow |
+| 10 | `broker_holding_changes` | Tier 3 API | Per-symbol dealer net flow |
 | 11 | `price_summary` | Tier 3 API | Daily price/volume history |
 | 12 | `price_performance` | Tier 3 API | Return periods (1M–5Y) |
 | 13 | `sector_growth` | Tier 3 API | CAGR data by sector |
@@ -419,7 +419,7 @@ These flags are determined by the AI model during analysis, not by the scorer. T
 | 15 | `single_broker_only` | `buyer_count_today == 1` AND single timeframe only | Thin conviction |
 | 16 | `weak_signal` | `sessions_5 <= 2` AND `accum_1w` null AND `accum_2w` null | No multi-timeframe confirmation |
 | 17 | `no_holdings_data` | No holdings floor_sheet data in any period | Missing trade detail |
-| 18 | `no_dealer_data` | No dealer_cumulative data available | Missing dealer flow data |
+| 18 | `no_dealer_data` | No broker_holding_changes data available | Missing dealer flow data |
 | 19 | `promoter_lock_ending_soon` | `end_of_lock_period` within 90 days of `analysis_date` | Potential supply overhang |
 | 20 | `high_promoter_holding` | `promoter_holding > 0.70` (70%) | Concentration risk |
 
@@ -445,7 +445,7 @@ These flags are determined by the AI model during analysis, not by the scorer. T
 - Positive dividend trend (growing dividends)
 - In weekly/monthly gainers
 - In `top_gainers[]`
-- Strong dealer_cumulative net buying
+- Strong broker_holding_changes net buying
 
 **Rank lower:**
 - `penalty_dist_today` (conflicted with distribution)
@@ -495,7 +495,7 @@ The AI returns a single JSON object with three arrays. Each stock entry has 18+ 
 | `holdings` | Per-period broker holdings with trade data | `raw_snapshot.broker_holdings` |
 | `holding_changes` | Per-period net broker positions computed from floor_sheet | Computed from `holdings.floor_sheet` |
 | `broker_picks` | Per-broker, per-period picks for this symbol | `raw_snapshot.broker_picks` |
-| `dealer_cumulative` | Per-period net dealer flow (buyers and sellers) | `raw_snapshot.dealer_cumulative` |
+| `broker_holding_changes` | Per-period net dealer flow (buyers and sellers) | `raw_snapshot.broker_holding_changes` |
 | `volume` | `daily`, `weekly`, `monthly` turnover data | `top_volume` + `market_summary` |
 | `market_position` | `is_top_gainer`, `is_top_loser`, `is_top_volume` + details | `top_gainers`, `top_losers`, `top_volume` |
 | `home_summary_presence` | 7 sub-arrays matching check | `market_summary` + `raw_snapshot.home_summary` |
@@ -699,7 +699,7 @@ dist_high_pct = round((week_52_high - ltp) / week_52_high * 100, 2)
 
 ### 15.4 Dealer Cumulative Compact (per symbol)
 
-**File:** `dealer_cumulative_{SYMBOL}_compact.json`
+**File:** `broker_holding_changes_{SYMBOL}_compact.json`
 
 ```json
 {

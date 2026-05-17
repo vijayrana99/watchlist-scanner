@@ -205,7 +205,7 @@ def _bh_dict(bh: dict | None) -> dict:
 
 
 def _dc_dict(dc: dict | None) -> dict:
-    """dealer_cumulative compact: {SYM: {...}}."""
+    """broker_holding_changes compact: {SYM: {...}}."""
     if not isinstance(dc, dict):
         return {}
     return {k: v for k, v in dc.items() if not k.startswith("_")}
@@ -242,7 +242,7 @@ def compile(date_str: str) -> dict:
         "promoter_lock":     _load_compact(date_str, "promoter_lock"),
         "broker_picks":      _load_compact(date_str, "broker_picks"),
         "broker_holdings":   _load_compact(date_str, "broker_holdings"),
-        "dealer_cumulative": _load_compact(date_str, "dealer_cumulative"),
+        "broker_holding_changes": _load_compact(date_str, "broker_holding_changes"),
         "price_summary":     _load_compact(date_str, "price_summary"),
         "price_performance": _load_compact(date_str, "price_performance"),
         "sector_growth":     _load_compact(date_str, "sector_growth"),
@@ -266,8 +266,7 @@ def compile(date_str: str) -> dict:
     accum = _accum_dict(compacts["top_accumulation"])
     dist = _dist_dict(compacts["top_distribution"])
     broker_holdings = _bh_dict(compacts["broker_holdings"])
-    dealer_cumulative = _dc_dict(compacts["dealer_cumulative"])
-    price_performance = _pp_dict(compacts["price_performance"])
+    broker_holding_changes = _dc_dict(compacts["broker_holding_changes"])
     sector_growth = _sg_dict(compacts["sector_growth"])
 
     # top_volume: extract from home_summary today data and compact
@@ -286,18 +285,46 @@ def compile(date_str: str) -> dict:
         "data": top_volume_data,
     }
 
+    # Top turnover symbols for filtering per-symbol data
+    top_turnover_symbols = {row[0] for row in top_volume_data}
+
+    # Filter price_performance to top turnover stocks only
+    pp_all = _pp_dict(compacts["price_performance"])
+    price_performance = {sym: data for sym, data in pp_all.items() if sym in top_turnover_symbols}
+
     # Financials from raw
     sector_by_symbol, financials_by_symbol, w52_by_symbol = _build_financials(date_str)
 
-    # Financial statements raw
+    # Financial statements — top turnover stocks only, loaded from compact
     financial_statements: dict[str, Any] = {}
-    for fname in output_manager.list_available(date_str):
-        stem = fname.removesuffix(".json")
-        if stem.startswith("stock_financials__"):
-            sym = stem.removeprefix("stock_financials__")
-            data = _load_raw(date_str, fname)
-            if data:
-                financial_statements[sym] = data
+    fs_compact = _load_compact(date_str, "stock_financials")
+    if isinstance(fs_compact, dict):
+        for sym, data in fs_compact.items():
+            if sym in top_turnover_symbols and not (isinstance(sym, str) and sym.startswith("_")):
+                if isinstance(data, dict) and "data" in data:
+                    financial_statements[sym] = data["data"]
+    # Fallback: load from raw JSON if no compacts available
+    if not financial_statements:
+        for fname in output_manager.list_available(date_str):
+            stem = fname.removesuffix(".json")
+            if stem.startswith("stock_financials__"):
+                sym = stem.removeprefix("stock_financials__")
+                if sym not in top_turnover_symbols:
+                    continue
+                data = _load_raw(date_str, fname)
+                if not isinstance(data, list) or not data:
+                    continue
+                by_year: dict[str, list] = {}
+                for row in data:
+                    fyv = str(row.get("fiscal_year_value", ""))
+                    if fyv and fyv != "72073":
+                        by_year.setdefault(fyv, []).append(row)
+                recent_years = sorted(by_year.keys(), reverse=True)[:1]
+                filtered = []
+                for fy in recent_years:
+                    filtered.extend(by_year[fy])
+                if filtered:
+                    financial_statements[sym] = filtered
 
     payload_kwargs = {
         "analysis_date":            date_str,
@@ -316,7 +343,7 @@ def compile(date_str: str) -> dict:
         # "dividend_history":         dividend_history,  # removed
         "promoter_lock":            promoter_lock,
         "broker_holdings":          broker_holdings,
-        "dealer_cumulative":        dealer_cumulative,
+        "broker_holding_changes":        broker_holding_changes,
         "price_performance":        price_performance,
         "financial_statements":     financial_statements,
         "sector_growth":            sector_growth,

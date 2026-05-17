@@ -61,7 +61,7 @@ GLOBAL_STEPS = {
 
 PER_STOCK_STEPS = {
     "broker-holdings",
-    "dealer",
+    "broker-holding-changes",
     "fundamentals",
     "price-summary",
     "price-performance",
@@ -200,7 +200,7 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
         "top_distribution": {},
         "broker_picks": {},
         "broker_holdings": {},
-        "dealer_cumulative": {},
+        "broker_holding_changes": {},
         "market_summary": None,
         "top_gainers": [],
         "top_losers": [],
@@ -247,7 +247,7 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
 
     if tier3:
         broker_holdings = {}
-        dealer_cumulative = {}
+        broker_holding_changes = {}
         for key, val in tier3.items():
             if key.startswith("broker_holdings__"):
                 rest = key.removeprefix("broker_holdings__")
@@ -255,11 +255,11 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
                 if len(parts) == 2:
                     sym, rng = parts
                     broker_holdings.setdefault(sym, {})[rng] = val
-            elif key.startswith("dealer_cumulative__"):
-                sym = key.removeprefix("dealer_cumulative__")
-                dealer_cumulative[sym] = val
+            elif key.startswith("broker_holding_changes__"):
+                sym = key.removeprefix("broker_holding_changes__")
+                broker_holding_changes[sym] = val
         raw_data["broker_holdings"] = broker_holdings
-        raw_data["dealer_cumulative"] = dealer_cumulative
+        raw_data["broker_holding_changes"] = broker_holding_changes
 
     return raw_data
 
@@ -382,7 +382,7 @@ def _load_raw_data_from_files(date_str):
     raw_data = {
         "top_accumulation": {}, "top_distribution": {},
         "broker_picks": {}, "broker_holdings": {},
-        "dealer_cumulative": {},
+        "broker_holding_changes": {},
         "market_summary": None, "top_gainers": [], "top_losers": [],
         "top_volume": [], "nepse_index": None, "nepse_change_pct": None,
         "home_summary": {}, "dividend_history": [], "promoter_lock": [],
@@ -414,7 +414,7 @@ def _load_raw_data_from_files(date_str):
     raw_data["broker_picks"] = broker_picks
 
     broker_holdings = {}
-    dealer_cumulative = {}
+    broker_holding_changes = {}
     for fname in output_manager.list_available(date_str):
         if fname.startswith("broker_holdings__"):
             stem = fname.removesuffix(".json")
@@ -423,11 +423,11 @@ def _load_raw_data_from_files(date_str):
             if len(parts) == 2:
                 sym, rng = parts
                 broker_holdings.setdefault(sym, {})[rng] = output_manager.load_json(date_str, fname) or {}
-        elif fname.startswith("dealer_cumulative__"):
-            sym = fname.removesuffix(".json").removeprefix("dealer_cumulative__")
-            dealer_cumulative[sym] = output_manager.load_json(date_str, fname) or {}
+        elif fname.startswith("broker_holding_changes__"):
+            sym = fname.removesuffix(".json").removeprefix("broker_holding_changes__")
+            broker_holding_changes[sym] = output_manager.load_json(date_str, fname) or {}
     raw_data["broker_holdings"] = broker_holdings
-    raw_data["dealer_cumulative"] = dealer_cumulative
+    raw_data["broker_holding_changes"] = broker_holding_changes
     return raw_data
 
 
@@ -497,9 +497,9 @@ async def main():
     price_performance_by_symbol = {}
     financial_statements_by_symbol = {}
     market_summary_by_symbol = {}
+    broker_holding_changes = {}
     broker_flips = []
     holding_symbols = []
-    dealer_symbols = []
     watchlist_symbols = set()
 
     # --- Compile-only step (no API calls, no AI — reads existing compacts) ---
@@ -578,76 +578,105 @@ async def main():
         top_volume_symbols, top_gainer_symbols, top_loser_symbols = _build_helper_sets(raw_data)
         market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)
 
-        # --- Scoring ---
-        accum_today = raw_data["top_accumulation"].get("today", {})
-        accum_1w = raw_data["top_accumulation"].get("1_week", {})
-        accum_2w = raw_data["top_accumulation"].get("2_week", {})
-        dist_today = raw_data["top_distribution"].get("today", {})
-        dist_1w = raw_data["top_distribution"].get("1_week", {})
-        dist_2w = raw_data["top_distribution"].get("2_week", {})
+        # --- Scoring REMOVED — using top turnover stocks instead ---
+        # accum_today = raw_data["top_accumulation"].get("today", {})
+        # accum_1w = raw_data["top_accumulation"].get("1_week", {})
+        # accum_2w = raw_data["top_accumulation"].get("2_week", {})
+        # dist_today = raw_data["top_distribution"].get("today", {})
+        # dist_1w = raw_data["top_distribution"].get("1_week", {})
+        # dist_2w = raw_data["top_distribution"].get("2_week", {})
+        #
+        # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
+        # supply_events_by_symbol = _build_supply_events(
+        #     raw_data.get("dividend_history", []),
+        #     raw_data.get("promoter_lock", []),
+        #     date_str,
+        # )
+        # upper_circuits = set()
+        # for item in (raw_data.get("top_gainers") or []):
+        #     sym = None; pct = 0
+        #     if isinstance(item, dict):
+        #         sym = item.get("symbol", "")
+        #         pct = (item.get("todayprice") or {}).get("percent_change", 0)
+        #     elif isinstance(item, list) and len(item) >= 5:
+        #         sym = str(item[0]) if item[0] else ""
+        #         pct = item[4]
+        #     try:
+        #         if sym and float(pct) >= 9.9:
+        #             upper_circuits.add(sym)
+        #     except (ValueError, TypeError):
+        #         pass
+        #
+        # init_buy = scorer.score_buy_candidates(
+        #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+        #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+        #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+        #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
+        # )
+        # init_sell = scorer.score_sell_candidates(
+        #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+        #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+        #     market_summary=market_summary_by_symbol, history={},
+        #     supply_events=supply_events_by_symbol,
+        # )
+        # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+        #
+        # history_by_symbol = history.compute_signal_history(
+        #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
+        # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
+        #
+        # logger.debug("Final scoring with history...")
+        # buy_scores = scorer.score_buy_candidates(
+        #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+        #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+        #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+        #     history=history_by_symbol, supply_events=supply_events_by_symbol,
+        #     upper_circuits=upper_circuits,
+        # )
+        # sell_scores = scorer.score_sell_candidates(
+        #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+        #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+        #     market_summary=market_summary_by_symbol, history=history_by_symbol,
+        #     supply_events=supply_events_by_symbol,
+        # )
+        # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
-        past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-        supply_events_by_symbol = _build_supply_events(
-            raw_data.get("dividend_history", []),
-            raw_data.get("promoter_lock", []),
-            date_str,
-        )
-        upper_circuits = set()
-        for item in (raw_data.get("top_gainers") or []):
-            sym = None; pct = 0
-            if isinstance(item, dict):
-                sym = item.get("symbol", "")
-                pct = (item.get("todayprice") or {}).get("percent_change", 0)
-            elif isinstance(item, list) and len(item) >= 5:
-                sym = str(item[0]) if item[0] else ""
-                pct = item[4]
-            try:
-                if sym and float(pct) >= 9.9:
-                    upper_circuits.add(sym)
-            except (ValueError, TypeError):
-                pass
+        # Build buy candidates from top turnover (scorer bypass)
+        buy_candidates = [scorer.StockScore(symbol=sym) for sym in holding_symbols]
+        sell_candidates = []
+        caution_symbols = []
+        broker_flips = []
 
-        init_buy = scorer.score_buy_candidates(
-            accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-        )
-        init_sell = scorer.score_sell_candidates(
-            dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            market_summary=market_summary_by_symbol, history={},
-            supply_events=supply_events_by_symbol,
-        )
-        init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+        # --- Populate holding_symbols from top turnover stocks ---
+        # (Previously used buy_candidates by scorer score — commented out for now)
+        # for score in buy_candidates:
+        #     if score.symbol not in holding_symbols:
+        #         holding_symbols.append(score.symbol)
+        #     if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+        #         break
+        tv_raw = raw_data.get("top_volume")
+        if isinstance(tv_raw, dict):
+            # compact format: extract symbols from data array (col 0 = symbol)
+            for row in (tv_raw.get("data") or []):
+                if isinstance(row, list) and row and row[0] not in holding_symbols:
+                    holding_symbols.append(row[0])
+                if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+                    break
+        elif isinstance(tv_raw, list):
+            # legacy dict format: sort by turnover descending
+            tv_sorted = sorted(
+                (item for item in tv_raw if isinstance(item, dict) and item.get("turn_over_sum")),
+                key=lambda x: x["turn_over_sum"],
+                reverse=True,
+            )
+            for item in tv_sorted:
+                sym = item.get("symbol")
+                if sym and sym not in holding_symbols:
+                    holding_symbols.append(sym)
+                if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+                    break
 
-        history_by_symbol = history.compute_signal_history(
-            [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-        broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-
-        logger.debug("Final scoring with history...")
-        buy_scores = scorer.score_buy_candidates(
-            accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            history=history_by_symbol, supply_events=supply_events_by_symbol,
-            upper_circuits=upper_circuits,
-        )
-        sell_scores = scorer.score_sell_candidates(
-            dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            market_summary=market_summary_by_symbol, history=history_by_symbol,
-            supply_events=supply_events_by_symbol,
-        )
-        buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
-
-        for score in buy_candidates:
-            if score.symbol not in holding_symbols:
-                holding_symbols.append(score.symbol)
-            if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
-                break
-
-        watchlist_symbols = {s.symbol for s in buy_candidates + sell_candidates}
+        watchlist_symbols = set(holding_symbols)
         if args.symbols:
             watchlist_symbols = set(args.symbols)
         fund_symbols = args.symbols if args.symbols else list(watchlist_symbols)
@@ -819,35 +848,33 @@ async def main():
                 logger.error(f"Failed to fetch promoter lock: {e}")
 
         # --- Dealer cumulative navigation ---
-        if "dealer" in per_stock_needed and fund_symbols:
-            logger.debug(f"Fetching dealer cumulative for {len(fund_symbols)} symbol(s)...")
+        if "broker-holding-changes" in per_stock_needed and fund_symbols:
+            logger.debug(f"Fetching broker holding changes for {len(fund_symbols)} symbol(s)...")
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/dealers/cumulative", wait_until="domcontentloaded")
                 await login.wait_for_cloudflare(page, timeout_ms=15000)
             except Exception as e:
-                logger.warning(f"Could not open dealer cumulative page: {e}")
-            dealer_cumulative = {}
+                logger.warning(f"Could not open broker holding changes page: {e}")
             for sym in fund_symbols:
                 try:
-                    dealer_cumulative[sym] = await fetcher.fetch_dealer_cumulative(sym)
+                    broker_holding_changes[sym] = await fetcher.fetch_broker_holding_changes(sym)
                 except Exception as e:
-                    logger.warning(f"Dealer cumulative for {sym} failed: {e}")
-                    dealer_cumulative[sym] = {}
+                    logger.warning(f"Broker holding changes for {sym} failed: {e}")
+                    broker_holding_changes[sym] = {}
                     if "HTTP 401" in str(e) or "HTTP 403" in str(e):
-                        logger.error("Stopping after auth failure on dealer cumulative.")
+                        logger.error("Stopping after auth failure on broker holding changes.")
                         sys.exit(1)
                 await fetcher.human_delay(1.0, 3.0)
-            raw_data["dealer_cumulative"] = dealer_cumulative
-            for sym, data in dealer_cumulative.items():
-                output_manager.save_json(data, date_str, f"dealer_cumulative__{sym}.json", force=args.force)
-            dealer_symbols = fund_symbols
-            for sym in dealer_cumulative:
-                output_manager.compile_dealer_cumulative(date_str, sym, force=args.force)
+            raw_data["broker_holding_changes"] = broker_holding_changes
+            for sym, data in broker_holding_changes.items():
+                output_manager.save_json(data, date_str, f"broker_holding_changes__{sym}.json", force=args.force)
+            for sym in broker_holding_changes:
+                output_manager.compile_broker_holding_changes(date_str, sym, force=args.force)
 
 
 
         # --- Tier 3: Concurrent per-stock APIs (price-summary, price-performance, financials) ---
-        tier3_steps = per_stock_needed - {"fundamentals", "broker-holdings", "dividend-history", "promoter-lock", "dealer"}
+        tier3_steps = per_stock_needed - {"fundamentals", "broker-holdings", "dividend-history", "promoter-lock", "broker-holding-changes"}
         if tier3_steps and fund_symbols:
             logger.info(f"Tier-3: {len(fund_symbols)} symbols, steps={sorted(tier3_steps)}")
             tier3 = await fetcher.fetch_all_per_stock(fund_symbols, tier3_steps, sector_by_symbol)
@@ -865,6 +892,7 @@ async def main():
                 elif key.startswith("stock_financials__"):
                     sym = key.removeprefix("stock_financials__")
                     financial_statements_by_symbol[sym] = val
+                    output_manager.compile_stock_financials(date_str, sym, force=args.force)
 
         # --- Per-symbol: price summary loop (might already be in tier3, handle both) ---
         if "price-summary" in per_stock_needed and fund_symbols and not tier3:
@@ -921,7 +949,7 @@ async def main():
             dividend_history = pk["dividend_history"]
             promoter_lock = pk["promoter_lock"]
             broker_holdings = pk["broker_holdings"]
-            dealer_cumulative = pk["dealer_cumulative"]
+            broker_holding_changes = pk["broker_holding_changes"]
             price_performance_by_symbol = pk["price_performance"]
             financial_statements_by_symbol = pk["financial_statements"]
             financials_by_symbol = pk["financials_by_symbol"]
@@ -941,7 +969,7 @@ async def main():
                 "top_volume": top_volume, "home_summary": home_summary,
                 "dividend_history": dividend_history, "promoter_lock": promoter_lock,
                 "broker_picks": {}, "broker_holdings": broker_holdings,
-                "dealer_cumulative": dealer_cumulative, "market_summary": None,
+                "broker_holding_changes": broker_holding_changes, "market_summary": None,
             }
 
             logger.info(f"[from-compiled] NEPSE: {nepse_index_val} ({nepse_change_pct_val}%)")
@@ -1013,40 +1041,46 @@ async def main():
                     except (ValueError, TypeError):
                         pass
 
-            # --- Scoring ---
-            past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-            init_buy = scorer.score_buy_candidates(
-                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-                history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-            )
-            init_sell = scorer.score_sell_candidates(
-                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-                market_summary=market_summary_by_symbol, history={},
-                supply_events=supply_events_by_symbol,
-            )
-            init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+            # --- Scoring REMOVED — using top turnover stocks instead ---
+            # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
+            # init_buy = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
+            # )
+            # init_sell = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history={},
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+            #
+            # history_by_symbol = history.compute_signal_history(
+            #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
+            # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
+            #
+            # buy_scores = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history=history_by_symbol, supply_events=supply_events_by_symbol,
+            #     upper_circuits=upper_circuits,
+            # )
+            # sell_scores = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history=history_by_symbol,
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
-            history_by_symbol = history.compute_signal_history(
-                [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-            broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-
-            buy_scores = scorer.score_buy_candidates(
-                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-                history=history_by_symbol, supply_events=supply_events_by_symbol,
-                upper_circuits=upper_circuits,
-            )
-            sell_scores = scorer.score_sell_candidates(
-                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-                market_summary=market_summary_by_symbol, history=history_by_symbol,
-                supply_events=supply_events_by_symbol,
-            )
-            buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
+            # Build buy candidates from top turnover (scorer bypass)
+            buy_candidates = [scorer.StockScore(symbol=sym) for sym in top_volume_symbols]
+            sell_candidates = []
+            caution_symbols = []
+            broker_flips = []
 
             logger.info(f"[from-compiled] Caution symbols ({len(caution_symbols)}): {sorted(caution_symbols)}")
             if caution_symbols:
@@ -1073,15 +1107,18 @@ async def main():
             output_manager.compile_top_accumulation(date_str, force=args.force)
             # Compile per-symbol files for all available symbols
             for fname in output_manager.list_available(date_str):
-                if fname.startswith("dealer_cumulative__"):
-                    sym = fname.removeprefix("dealer_cumulative__").removesuffix(".json")
-                    output_manager.compile_dealer_cumulative(date_str, sym, force=args.force)
+                if fname.startswith("broker_holding_changes__"):
+                    sym = fname.removeprefix("broker_holding_changes__").removesuffix(".json")
+                    output_manager.compile_broker_holding_changes(date_str, sym, force=args.force)
                 elif fname.startswith("price_summary__"):
                     sym = fname.removeprefix("price_summary__").removesuffix(".json")
                     output_manager.compile_price_summary(date_str, sym, force=args.force)
                 elif fname.startswith("price_performance__"):
                     sym = fname.removeprefix("price_performance__").removesuffix(".json")
                     output_manager.compile_price_performance(date_str, sym, force=args.force)
+                elif fname.startswith("stock_financials__"):
+                    sym = fname.removeprefix("stock_financials__").removesuffix(".json")
+                    output_manager.compile_stock_financials(date_str, sym, force=args.force)
                 elif fname.startswith("sector_growth__"):
                     sector = fname.removeprefix("sector_growth__").removesuffix(".json")
                     output_manager.compile_sector_growth(date_str, sector, force=args.force)
@@ -1100,62 +1137,69 @@ async def main():
             dist_1w = raw_data["top_distribution"].get("1_week", {})
             dist_2w = raw_data["top_distribution"].get("2_week", {})
 
-            past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-            supply_events_by_symbol = _build_supply_events(
-                raw_data.get("dividend_history", []),
-                raw_data.get("promoter_lock", []),
-                date_str,
-            )
-            upper_circuits = set()
-            for item in (raw_data.get("top_gainers") or []):
-                sym = None; pct = 0
-                if isinstance(item, dict):
-                    sym = item.get("symbol", "")
-                    pct = (item.get("todayprice") or {}).get("percent_change", 0)
-                elif isinstance(item, list) and len(item) >= 5:
-                    sym = str(item[0]) if item[0] else ""
-                    pct = item[4]
-                try:
-                    if sym and float(pct) >= 9.9:
-                        upper_circuits.add(sym)
-                except (ValueError, TypeError):
-                    pass
+            # --- Scoring REMOVED — using top turnover stocks instead ---
+            # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
+            # supply_events_by_symbol = _build_supply_events(
+            #     raw_data.get("dividend_history", []),
+            #     raw_data.get("promoter_lock", []),
+            #     date_str,
+            # )
+            # upper_circuits = set()
+            # for item in (raw_data.get("top_gainers") or []):
+            #     sym = None; pct = 0
+            #     if isinstance(item, dict):
+            #         sym = item.get("symbol", "")
+            #         pct = (item.get("todayprice") or {}).get("percent_change", 0)
+            #     elif isinstance(item, list) and len(item) >= 5:
+            #         sym = str(item[0]) if item[0] else ""
+            #         pct = item[4]
+            #     try:
+            #         if sym and float(pct) >= 9.9:
+            #             upper_circuits.add(sym)
+            #     except (ValueError, TypeError):
+            #         pass
+            #
+            # init_buy = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
+            # )
+            # init_sell = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history={},
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+            #
+            # history_by_symbol = history.compute_signal_history(
+            #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
+            # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
+            #
+            # logger.debug("Final scoring with history...")
+            # buy_scores = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history=history_by_symbol, supply_events=supply_events_by_symbol,
+            #     upper_circuits=upper_circuits,
+            # )
+            # sell_scores = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history=history_by_symbol,
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
-            init_buy = scorer.score_buy_candidates(
-                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-                history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-            )
-            init_sell = scorer.score_sell_candidates(
-                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-                market_summary=market_summary_by_symbol, history={},
-                supply_events=supply_events_by_symbol,
-            )
-            init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+            # Build buy candidates from top turnover (scorer bypass)
+            buy_candidates = [scorer.StockScore(symbol=sym) for sym in top_volume_symbols]
+            sell_candidates = []
+            caution_symbols = []
+            broker_flips = []
 
-            history_by_symbol = history.compute_signal_history(
-                [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-            broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-
-            logger.debug("Final scoring with history...")
-            buy_scores = scorer.score_buy_candidates(
-                accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-                dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-                top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-                history=history_by_symbol, supply_events=supply_events_by_symbol,
-                upper_circuits=upper_circuits,
-            )
-            sell_scores = scorer.score_sell_candidates(
-                dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-                accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-                market_summary=market_summary_by_symbol, history=history_by_symbol,
-                supply_events=supply_events_by_symbol,
-            )
-            buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
-
-            watchlist_symbols = {s.symbol for s in buy_candidates + sell_candidates}
+            watchlist_symbols = set(top_volume_symbols)
 
             # Load per-symbol data from files
             for sym in watchlist_symbols:
@@ -1262,7 +1306,7 @@ async def main():
                 broker_registry=broker_registry,
                 dividend_history=raw_data.get("dividend_history"),
                 promoter_lock=raw_data.get("promoter_lock"),
-                dealer_cumulative=raw_data.get("dealer_cumulative"),
+                broker_holding_changes=raw_data.get("broker_holding_changes"),
                 price_performance=price_performance_by_symbol,
                 financial_statements=financial_statements_by_symbol,
                 broker_flips=broker_flips,
@@ -1286,7 +1330,7 @@ async def main():
                          "seller_count_today": s.broker_count_selling}
                         for s in sell_candidates
                     ],
-                    dealer_cumulative=raw_data.get("dealer_cumulative", {}),
+                    broker_holding_changes=raw_data.get("broker_holding_changes", {}),
                     broker_flips=broker_flips,
                     promoter_lock=raw_data.get("promoter_lock", []),
                     analysis_date=date_str,
@@ -1332,7 +1376,7 @@ async def main():
                         for s in sell_candidates
                     ],
                     "broker_holdings": raw_data.get("broker_holdings", {}),
-                    "dealer_cumulative": raw_data.get("dealer_cumulative", {}),
+                    "broker_holding_changes": raw_data.get("broker_holding_changes", {}),
                 },
                 caution_symbols,
             )

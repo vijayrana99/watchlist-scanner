@@ -40,7 +40,7 @@ def validate(ai_output: dict, compiled_data: dict, caution_symbols: list) -> dic
 
     # --- Check 2: mandatory risk flags based on data availability ---
     broker_holdings = compiled_data.get("broker_holdings", {})
-    dealer_cumulative = compiled_data.get("dealer_cumulative", {})
+    broker_holding_changes = compiled_data.get("broker_holding_changes", {})
 
     for stock in ai_output.get("watchlist", []) + sell_list:
         symbol = stock.get("symbol", "")
@@ -53,7 +53,7 @@ def validate(ai_output: dict, compiled_data: dict, caution_symbols: list) -> dic
                 corrections.append(f"{symbol}: added missing flag no_holdings_data")
 
         # No dealer data for this symbol
-        if symbol not in dealer_cumulative or not dealer_cumulative.get(symbol):
+        if symbol not in broker_holding_changes or not broker_holding_changes.get(symbol):
             if "no_dealer_data" not in flags:
                 flags.append("no_dealer_data")
                 corrections.append(f"{symbol}: added missing flag no_dealer_data")

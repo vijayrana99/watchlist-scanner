@@ -20,7 +20,7 @@ Directory layout:
       ├── home_summary.json
       ├── dividend_history.json
       ├── promoter_lock.json
-      ├── dealer_cumulative__NICA.json
+      ├── broker_holding_changes__NICA.json
       ├── stock_fundamentals__NICA.json
       ├── price_summary__NICA.json
       ├── price_performance__NICA.json
@@ -810,51 +810,50 @@ def compile_broker_holdings(
     return out_path
 
 
-def compile_dealer_cumulative(date_str: str, symbol: str, force: bool = False) -> Path | None:
+def compile_broker_holding_changes(date_str: str, symbol: str, force: bool = False) -> Path | None:
     """
-    Reads dealer_cumulative__{symbol}.json and writes
-    dealer_cumulative_{symbol}_compact.json — per-period arrays of [broker, net_shares].
+    Reads broker_holding_changes__{symbol}.json and writes
+    broker_holding_changes_{symbol}_compact.json — per-period net buy/sell arrays.
+    Schema: [broker_id, net_shares] where positive=buying, negative=selling.
     """
-    data = load_json(date_str, f"dealer_cumulative__{symbol}.json")
+    data = load_json(date_str, f"broker_holding_changes__{symbol}.json")
     if not isinstance(data, dict):
-        logger.warning(f"[output_manager] No dealer_cumulative data for {symbol}.")
+        logger.warning(f"[output_manager] No broker_holding_changes data for {symbol}.")
         return None
 
     stock_data = data.get(symbol, data)
     periods = ["one_day", "one_week", "one_month", "six_month"]
-    sym_data: dict[str, list] = {}
+    schema = ["broker", "net_shares"]
+    result: dict = {"schema": schema}
+    total_rows = 0
 
     for pd in periods:
-        rows = []
+        # Net buying (descending — positive values)
+        buy_rows = []
         for entry in (stock_data.get(pd) or []):
-            if isinstance(entry, dict):
-                rows.append([str(entry.get("broker", "")), entry.get("value")])
-        for entry in (stock_data.get(f"{pd}_asc") or []):
-            if isinstance(entry, dict):
-                rows.append([str(entry.get("broker", "")), entry.get("value")])
-        if rows:
-            sym_data[pd] = rows
+            if isinstance(entry, dict) and entry.get("broker"):
+                buy_rows.append([str(entry["broker"]), entry.get("value")])
+                total_rows += 1
 
-    if not sym_data:
-        logger.warning(f"[output_manager] No dealer_cumulative data for {symbol}.")
+        # Net selling (ascending — negative values)
+        sell_rows = []
+        for entry in (stock_data.get(f"{pd}_asc") or []):
+            if isinstance(entry, dict) and entry.get("broker"):
+                sell_rows.append([str(entry["broker"]), entry.get("value")])
+                total_rows += 1
+
+        if buy_rows or sell_rows:
+            result[pd] = {"buy": buy_rows, "sell": sell_rows}
+
+    if not any(k in periods for k in result):
+        logger.warning(f"[output_manager] No broker_holding_changes data for {symbol}.")
         return None
 
-    total_rows = sum(len(v) for v in sym_data.values())
-    result = {
-        "meta": {
-            "symbol": symbol,
-            "description": "Top 5 broker net flow. Positive = net buy, negative = net sell. Units: shares.",
-            "periods": periods,
-            "schema": ["broker", "net_shares"],
-        },
-        **sym_data,
-    }
-
-    out_path = _date_dir(date_str) / f"dealer_cumulative_{symbol}_compact.json"
+    out_path = _date_dir(date_str) / f"broker_holding_changes_{symbol}_compact.json"
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
     logger.info(
-        f"[output_manager] dealer_cumulative_{symbol}_compact.json: "
+        f"[output_manager] broker_holding_changes_{symbol}_compact.json: "
         f"{total_rows} flow rows"
     )
     return out_path
@@ -1059,4 +1058,48 @@ def compile_price_performance(date_str: str, symbol: str, force: bool = False) -
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
     logger.info(f"[output_manager] price_performance_{symbol}_compact.json: {len(fields)} fields")
+    return out_path
+
+
+def compile_stock_financials(date_str: str, symbol: str, force: bool = False) -> Path | None:
+    """
+    Reads stock_financials__{symbol}.json, keeps only last 2 fiscal years
+    (excluding 72073), and writes stock_financials_{symbol}_compact.json.
+    """
+    data = load_json(date_str, f"stock_financials__{symbol}.json")
+    if not isinstance(data, list) or not data:
+        logger.warning(f"[output_manager] No stock_financials data for {symbol}.")
+        return None
+
+    schema = ["fiscal_year_value", "fiscal_year", "sector", "particular", "value"]
+    by_year: dict[str, list] = {}
+    for row in data:
+        fyv = str(row.get("fiscal_year_value", ""))
+        if fyv and fyv != "72073":
+            by_year.setdefault(fyv, []).append([
+                fyv,
+                row.get("fiscal_year"),
+                row.get("sector"),
+                row.get("particular"),
+                row.get("value"),
+            ])
+
+    recent_years = sorted(by_year.keys(), reverse=True)[:1]
+    rows = []
+    for fy in recent_years:
+        rows.extend(by_year[fy])
+
+    if not rows:
+        logger.warning(f"[output_manager] No stock_financials data for {symbol} after filtering.")
+        return None
+
+    compiled = {"schema": schema, "data": rows}
+
+    out_path = _date_dir(date_str) / f"stock_financials_{symbol}_compact.json"
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+    logger.info(
+        f"[output_manager] stock_financials_{symbol}_compact.json: "
+        f"{len(rows)} records, years={recent_years}"
+    )
     return out_path

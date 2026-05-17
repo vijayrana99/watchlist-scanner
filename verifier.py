@@ -26,14 +26,14 @@ remove, or downgrade each stock from the final watchlist.
 **REMOVE from watchlist if ANY of these apply:**
 - sell_score >= 20 AND dist_today == true (active distribution today)
 - dist_today AND dist_1w both true (multi-period active distribution)
-- dealer_cumulative confirms net selling in 3+ periods
+- broker_holding_changes confirms net selling in 3+ periods
 - bearish_broker_flips contains a top-tier broker (58, 42, 34)
 - promoter_lock ending within 30 days
 - signal_reversal in score_breakdown (was accumulating, now distributing)
 
 **DOWNGRADE confidence to Low if ANY:**
 - sell_score >= 15
-- dealer_cumulative confirms net selling in 1-2 periods
+- broker_holding_changes confirms net selling in 1-2 periods
 - bearish_broker_flips contains any broker
 - penalty_dist_today in score_breakdown
 - single_broker_only flag present
@@ -57,7 +57,7 @@ If removed, explain the specific rule that triggered removal.
 def build_verification_payload(
     proposed_watchlist: list,
     sell_candidates: list,
-    dealer_cumulative: dict,
+    broker_holding_changes: dict,
     broker_flips: list,
     promoter_lock: list,
     analysis_date: str,
@@ -112,7 +112,7 @@ def build_verification_payload(
                 "signal_reversal": score.get("score_breakdown", {}).get("signal_reversal"),
                 "penalty_dist_today": score.get("score_breakdown", {}).get("penalty_dist_today"),
                 "single_broker_only": "single_broker_only" in stock.get("risk_flags", []),
-                "dealer_net_selling_summary": _summarize_dealer(sym, dealer_cumulative),
+                "dealer_net_selling_summary": _summarize_broker_hc(sym, broker_holding_changes),
                 "bearish_broker_flips": bearish_flips.get(sym, []),
                 "promoter_lock": promo_by_symbol.get(sym),
             },
@@ -123,10 +123,10 @@ def build_verification_payload(
     }, ensure_ascii=False, default=str)
 
 
-def _summarize_dealer(symbol: str, dealer_cumulative: dict) -> dict:
+def _summarize_broker_hc(symbol: str, broker_holding_changes: dict) -> dict:
     """Summarizes dealer net flow — returns list of periods with net selling."""
     selling_periods = []
-    stock_data = dealer_cumulative.get(symbol, dealer_cumulative)
+    stock_data = broker_holding_changes.get(symbol, broker_holding_changes)
     if not isinstance(stock_data, dict):
         stock_data = stock_data.get(symbol, stock_data)
 
@@ -156,7 +156,7 @@ def _summarize_dealer(symbol: str, dealer_cumulative: dict) -> dict:
 async def verify(
     proposed_watchlist: list,
     sell_candidates: list,
-    dealer_cumulative: dict,
+    broker_holding_changes: dict,
     broker_flips: list,
     promoter_lock: list,
     analysis_date: str,
@@ -171,7 +171,7 @@ async def verify(
         return {"confirmed": [], "removed": [], "downgraded": []}
 
     payload = build_verification_payload(
-        proposed_watchlist, sell_candidates, dealer_cumulative,
+        proposed_watchlist, sell_candidates, broker_holding_changes,
         broker_flips, promoter_lock, analysis_date,
     )
 

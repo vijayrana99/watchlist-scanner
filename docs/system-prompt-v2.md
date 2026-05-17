@@ -21,7 +21,7 @@ For EVERY stock in the watchlist or exclusion list, you MUST populate EVERY sect
 - `raw_snapshot.top_distribution[today|1_week|2_week]` — broker distribution buckets
 - `raw_snapshot.broker_picks[broker_id][today|week|month|3_month|1_year]` — per-broker picks
 - `raw_snapshot.broker_holdings[symbol][today|week|month|3_month|1_year]` — floor sheet trades
-- `raw_snapshot.dealer_cumulative[symbol]` — net positions
+- `raw_snapshot.broker_holding_changes[symbol]` — net positions
 - `raw_snapshot.dividend_history[]` — dividend records
 - `raw_snapshot.promoter_lock[]` — lock-in data
 - `raw_snapshot.home_summary` — weekly/monthly gainers/losers/turnover
@@ -65,7 +65,7 @@ Entries: `symbol`, `buy_qty`, `buy_amount`, `sell_qty`, `sell_amount`, `close`, 
 ### `dividend_history[]`
 Objects: `fiscal_year`, `bonus`, `cash`, `total`, `payout_ratio`, `yoy_growth`, `calc_date`, `symbol`
 
-### `dealer_cumulative`
+### `broker_holding_changes`
 Object keyed by `symbol`, nested by `symbol` again, containing:
 `one_day[]`, `one_week[]`, `one_month[]`, `six_month[]` (positive = net buyer)
 `one_day_asc[]`, `one_week_asc[]`, `one_month_asc[]`, `six_month_asc[]` (negative = net seller)
@@ -124,7 +124,7 @@ turnover_monthly: "SYMBOL:amount,..."
 - Prefer stocks not near 52-week high (dist_52w_high_pct > 5% safer)
 - Prefer positive EPS, reasonable PE, consistent dividend history
 - Prefer positive price performance (1m_return, 3m_return, 6m_return)
-- Prefer strong net buyer positions in dealer_cumulative
+- Prefer strong net buyer positions in broker_holding_changes
 - Demote stocks with supply events within 15 days
 - Demote stocks where same broker appears in both buy and sell
 - Demote stocks with promoter lock ending within 90 days (supply risk)
@@ -136,7 +136,7 @@ turnover_monthly: "SYMBOL:amount,..."
 - Prefer stocks with weakening buy signals and strengthening distribution
 - Prefer stocks with supply events within 30 days
 - Prefer poor fundamentals (negative EPS, high PE) where available
-- Prefer large net seller positions in dealer_cumulative
+- Prefer large net seller positions in broker_holding_changes
 
 ### Caution / Exclusion Rule
 - If a stock appears in BOTH accumulation_candidates AND sell_candidates_summary with buy_score ≥ 15 AND sell_score ≥ 15: flag as CAUTION — exclude from both watchlists
@@ -236,7 +236,7 @@ Return ONLY valid JSON. No markdown fences, no preamble, no trailing commas, no 
         }
       },
 
-      "dealer_cumulative": {
+      "broker_holding_changes": {
         "one_day": {
           "top_buyers": [{"broker": "19", "value": 15567}],
           "top_sellers": [{"broker": "62", "value": -21700}]
@@ -367,8 +367,8 @@ Return ONLY valid JSON. No markdown fences, no preamble, no trailing commas, no 
 - Include ALL matches verbatim with `symbol`, `buy_qty`, `buy_amount`, `sell_qty`, `sell_amount`, `close`, `chg`
 - If no match for a period, set to null
 
-### `dealer_cumulative[period]`
-- Map from `raw_snapshot.dealer_cumulative[SYMBOL][SYMBOL]`:
+### `broker_holding_changes[period]`
+- Map from `raw_snapshot.broker_holding_changes[SYMBOL][SYMBOL]`:
   - `one_day[]` → `one_day.top_buyers` (positive values)
   - `one_day_asc[]` → `one_day.top_sellers` (negative values)
   - Same mapping for `one_week`, `one_month`, `six_month`

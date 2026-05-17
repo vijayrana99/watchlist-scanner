@@ -292,14 +292,14 @@ Add to Section 4 (Ranking Rules):
 High — ALL must be true:
 - Accumulation in 2+ timeframes (today + at least 1w or 2w)
 - buyer_count_today >= 2
-- dealer_cumulative confirms net buying in at least 1 period
+- broker_holding_changes confirms net buying in at least 1 period
 - sessions_5 >= 3
 - No distribution_today, distribution_1w, or distribution_2w
 
 Medium — ANY:
 - Accumulation today only (single timeframe) but with multi_broker_today
 - buyer_count_today == 1 with multi-timeframe confirmation
-- Conflicting dealer_cumulative signals across periods (buying in some, selling in others)
+- Conflicting broker_holding_changes signals across periods (buying in some, selling in others)
 - sessions_5 between 1-2
 
 Low — ANY:
@@ -406,7 +406,7 @@ After Section 4 (Ranking Rules), add:
 For every stock in the watchlist, verify these checks before finalizing:
 
 CHECK 1 — Dealer Confirmation:
-  Does dealer_cumulative show net buying (positive values) in at least 1 period?
+  Does broker_holding_changes show net buying (positive values) in at least 1 period?
   If ALL periods show net selling: downgrade confidence 1 level and
   add 'dealer_contra' to risk_flags.
 

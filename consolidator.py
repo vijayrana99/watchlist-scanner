@@ -122,8 +122,8 @@ def consolidate_broker_holdings(date_str: str) -> Path | None:
     return _merge_per_symbol(date_str, "broker_holdings")
 
 
-def consolidate_dealer_cumulative(date_str: str) -> Path | None:
-    return _merge_per_symbol(date_str, "dealer_cumulative")
+def consolidate_broker_holding_changes(date_str: str) -> Path | None:
+    return _merge_per_symbol(date_str, "broker_holding_changes")
 
 
 def consolidate_price_summary(date_str: str) -> Path | None:
@@ -132,6 +132,10 @@ def consolidate_price_summary(date_str: str) -> Path | None:
 
 def consolidate_price_performance(date_str: str) -> Path | None:
     return _merge_per_symbol(date_str, "price_performance")
+
+
+def consolidate_stock_financials(date_str: str) -> Path | None:
+    return _merge_per_symbol(date_str, "stock_financials")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -178,9 +182,10 @@ def consolidate_all(date_str: str) -> dict[str, Path | None]:
 
     # Per‑symbol merges
     results["broker_holdings"] = consolidate_broker_holdings(date_str)
-    results["dealer_cumulative"] = consolidate_dealer_cumulative(date_str)
+    results["broker_holding_changes"] = consolidate_broker_holding_changes(date_str)
     results["price_summary"] = consolidate_price_summary(date_str)
     results["price_performance"] = consolidate_price_performance(date_str)
+    results["stock_financials"] = consolidate_stock_financials(date_str)
 
     # Per‑sector merge
     results["sector_growth"] = consolidate_sector_growth(date_str)

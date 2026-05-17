@@ -116,7 +116,7 @@ All distribution candidates:
 - Each: `{ltp, floor_sheet: [{a, b, s, q, date}]}`
 - `a`=amount, `b`=buyer_broker, `s`=seller_broker, `q`=quantity, `date`=YYYY-MM-DD
 
-**`raw_snapshot.dealer_cumulative[symbol][symbol][one_day|one_week|one_month|six_month|one_day_asc|one_week_asc|one_month_asc|six_month_asc]`**
+**`raw_snapshot.broker_holding_changes[symbol][symbol][one_day|one_week|one_month|six_month|one_day_asc|one_week_asc|one_month_asc|six_month_asc]`**
 - Each is array of `{broker, value}` where value = net quantity
 - non-asc = positive values (net buyers), asc = negative values (net sellers)
 
@@ -190,7 +190,7 @@ Assign `confidence` (High/Medium/Low) based on these objective criteria:
 **Medium** — ANY:
 - Accumulation today only (single timeframe) but with `multi_broker_today` in score_breakdown
 - `buyer_count_today == 1` with multi-timeframe confirmation (1w or 2w)
-- Conflicting dealer_cumulative signals across periods
+- Conflicting broker_holding_changes signals across periods
 - `sessions_5` between 1-2
 
 **Low** — ANY:
@@ -202,9 +202,9 @@ Assign `confidence` (High/Medium/Low) based on these objective criteria:
 
 ### Buy Watchlist (up to 8 stocks)
 
-Rank higher: multi-timeframe accumulation, buyer_count_today ≥ 2, multi_broker_today in score_breakdown, sessions_5=4-5, prev_session=true, positive dividend trend, in weekly/monthly gainers, in top_gainers[], strong dealer_cumulative net buying.
+Rank higher: multi-timeframe accumulation, buyer_count_today ≥ 2, multi_broker_today in score_breakdown, sessions_5=4-5, prev_session=true, positive dividend trend, in weekly/monthly gainers, in top_gainers[], strong broker_holding_changes net buying.
 
-Rank lower: penalty_dist_today, dist_52w_high_pct ≤ 5, single-timeframe only, in weekly/monthly losers, promoter_lock ending within 90 days, dealer_cumulative net selling.
+Rank lower: penalty_dist_today, dist_52w_high_pct ≤ 5, single-timeframe only, in weekly/monthly losers, promoter_lock ending within 90 days, broker_holding_changes net selling.
 
 ### Sell List (pure sell, NOT in caution_symbols)
 
@@ -219,7 +219,7 @@ All pre-flagged. Rank by sell_score descending.
 Before finalizing any stock in the watchlist, verify these checks:
 
 **Check 1 — Dealer Confirmation:**
-- Does dealer_cumulative show net buying (positive values) in at least 1 period?
+- Does broker_holding_changes show net buying (positive values) in at least 1 period?
 - If ALL periods show net selling: downgrade confidence 1 level and add `dealer_contra` to risk_flags
 
 **Check 2 — Broker Pick Consistency:**
@@ -272,7 +272,7 @@ sell_list entries use a compact format — 8 fields only:
 }
 ```
 
-Required sell_list fields: `rank`, `symbol`, `trend`, `confidence`, `risk_flags`, `reason`, `scoring` (only: `sell_score`, `score_breakdown`, `seller_count_today`, `dist_today`, `dist_1w`, `dist_2w`), `price` (only: `ltp`, `percent_change`), `dividend_history`. NO holdings, NO broker_picks, NO dealer_cumulative, NO accumulation_from_raw, NO holding_changes, NO home_summary_presence, NO market_position, NO promoter_lock, NO volume, NO fundamental, NO accumulation sections.
+Required sell_list fields: `rank`, `symbol`, `trend`, `confidence`, `risk_flags`, `reason`, `scoring` (only: `sell_score`, `score_breakdown`, `seller_count_today`, `dist_today`, `dist_1w`, `dist_2w`), `price` (only: `ltp`, `percent_change`), `dividend_history`. NO holdings, NO broker_picks, NO broker_holding_changes, NO accumulation_from_raw, NO holding_changes, NO home_summary_presence, NO market_position, NO promoter_lock, NO volume, NO fundamental, NO accumulation sections.
 
 **CRITICAL: sell_list[] must NEVER be empty if there are any pure sell candidates (in sell_candidates_summary[] but NOT in caution_symbols[]). Output ALL of them.**
 
@@ -370,7 +370,7 @@ Return ONLY valid JSON. No markdown fences. No preamble.
         "by_broker": {}
       },
 
-      "dealer_cumulative": {
+      "broker_holding_changes": {
         "one_day": {"top_buyers": [], "top_sellers": []},
         "one_week": {"top_buyers": [], "top_sellers": []},
         "one_month": {"top_buyers": [], "top_sellers": []},
@@ -453,7 +453,7 @@ Return ONLY valid JSON. No markdown fences. No preamble.
       "price": {"ltp": "718.5", "percent_change": 7.56, "turn_over_sum": 235716552.3},
       "fundamental": {"sector": "HYDROPOWER"},
       "broker_picks": {"by_broker": {}},
-      "dealer_cumulative": {},
+      "broker_holding_changes": {},
       "holdings": {},
       "dividend_history": [],
       "home_summary_presence": {}
@@ -480,7 +480,7 @@ Each sell_list entry uses the COMPACT format — 8 fields maximum:
 - `price`: `ltp` from sell_candidates_summary if available, else null; `percent_change` same
 - `dividend_history`: from top-level `dividend_history[]` filtered by symbol, or `[]`
 
-NO other fields. Do NOT include: holdings, broker_picks, dealer_cumulative, accumulation_from_raw, holding_changes, home_summary_presence, market_position, volume, fundamental, accumulation, promoter_lock.
+NO other fields. Do NOT include: holdings, broker_picks, broker_holding_changes, accumulation_from_raw, holding_changes, home_summary_presence, market_position, volume, fundamental, accumulation, promoter_lock.
 
 **CRITICAL: Output ALL pure sell candidates (in sell_candidates_summary[] NOT in caution_symbols[]). Never return empty `sell_list` when pure sell candidates exist.**
 
@@ -545,8 +545,8 @@ Single string. Summarize turnover/gainer/loser patterns from `market_summary`. D
 - Include verbatim: `{symbol, buy_qty, buy_amount, sell_qty, sell_amount, close, chg}`
 - No match: null for that period. No broker data: omit.
 
-### `dealer_cumulative`
-- From `raw_snapshot.dealer_cumulative[SYMBOL][SYMBOL]`
+### `broker_holding_changes`
+- From `raw_snapshot.broker_holding_changes[SYMBOL][SYMBOL]`
 - `one_day[]` → `one_day.top_buyers`; `one_day_asc[]` → `one_day.top_sellers`
 - Same for `one_week`, `one_month`, `six_month`
 - Include ALL `{broker, value}` entries verbatim
@@ -600,10 +600,10 @@ Include ALL that apply. `dist_today/dist_1w/dist_2w` are JSON booleans:
 | `single_broker_only` | buyer_count_today == 1 AND single timeframe only |
 | `weak_signal` | sessions_5 <= 2 AND accum_1w null AND accum_2w null |
 | `no_holdings_data` | No holdings floor_sheet data in any period |
-| `no_dealer_data` | No dealer_cumulative data available |
+| `no_dealer_data` | No broker_holding_changes data available |
 | `promoter_lock_ending_soon` | end_of_lock_period within 90 days of analysis_date |
 | `high_promoter_holding` | promoter_holding > 0.70 |
-| `dealer_contra` | All dealer_cumulative periods show net selling for a buy candidate |
+| `dealer_contra` | All broker_holding_changes periods show net selling for a buy candidate |
 | `no_pick_confirmation` | Accumulating broker does NOT appear in broker_picks for this symbol |
 | `broker_flip_bullish` | Top-tier broker (58/42/34) flip detected: selling→buying (add to watchlist candidates) |
 | `broker_flip_bearish` | Top-tier broker (58/42/34) flip detected: buying→selling (strong bearish) |
@@ -648,7 +648,7 @@ You are a NEPSE analyst. Output a single valid JSON object with ONLY: `{"watchli
 ### top_gainers[], top_volume[] — daily lists
 ### dividend_history[] — per-symbol fiscal year dividends
 ### broker_flips[] — detected position reversals [{broker_id, symbol, from, to}]
-### raw_snapshot — full pipeline data (top_accumulation, top_distribution, broker_picks, broker_holdings, dealer_cumulative, promoter_lock, home_summary, price_performance)
+### raw_snapshot — full pipeline data (top_accumulation, top_distribution, broker_picks, broker_holdings, broker_holding_changes, promoter_lock, home_summary, price_performance)
 
 ## Broker Significance
 Top-tier: 58, 42, 34 (2× weight). Mid-tier: 45, 57, 49, 17 (1.5×). Standard: 39, 38, 48 (1×).
@@ -668,7 +668,7 @@ Rank higher: multi-timeframe accum, buyer_count≥2, multi_broker_today, session
 Rank lower: penalty_dist_today, dist_52w_high_pct≤5, single-timeframe only, in weekly/monthly losers, promoter_lock<90d, dealer net selling
 
 ## Cross-Signal Verification
-Check 1: dealer_cumulative net buying in ≥1 period? All selling→downgrade+dealer_contra
+Check 1: broker_holding_changes net buying in ≥1 period? All selling→downgrade+dealer_contra
 Check 2: accumulating broker in broker_picks for same symbol? No→no_pick_confirmation
 Check 3: accum_2w+dist_today→REVERSAL. Weight dist 3×. signal_reversal→remove.
 2 of 3 fail→Low. All 3 fail→remove from watchlist.
@@ -692,7 +692,7 @@ Return ONLY valid JSON:
       "holdings": {"today": {"ltp": null, "trade_count": 0, "floor_sheet": []}, "week": {...}, "month": {...}, "3_month": {...}, "1_year": {...}},
       "holding_changes": {"today": {"net_positions": []}, "week": {...}, "month": {...}, "3_month": {...}, "1_year": {...}},
       "broker_picks": {"by_broker": {}},
-      "dealer_cumulative": {"one_day": {"top_buyers": [], "top_sellers": []}, "one_week": {...}, "one_month": {...}, "six_month": {...}},
+      "broker_holding_changes": {"one_day": {"top_buyers": [], "top_sellers": []}, "one_week": {...}, "one_month": {...}, "six_month": {...}},
       "volume": {"daily": {"ltp": "...", "percent_change": 0.57, "turn_over_sum": 12500000.0}, "weekly": null, "monthly": null},
       "market_position": {"is_top_gainer": false, "is_top_loser": false, "is_top_volume": false, "top_gainer_details": null, "top_loser_details": null, "top_volume_details": null},
       "home_summary_presence": {"weekly_gainers": null, "weekly_losers": null, "monthly_gainers": null, "monthly_losers": null, "turnover_daily": null, "turnover_weekly": null, "turnover_monthly": null},
@@ -713,7 +713,7 @@ Return ONLY valid JSON:
 - distribution: from raw_snapshot.top_distribution by symbol match
 - holdings/holding_changes: from raw_snapshot.broker_holdings
 - broker_picks: from raw_snapshot.broker_picks for every broker, every period
-- dealer_cumulative: from raw_snapshot.dealer_cumulative
+- broker_holding_changes: from raw_snapshot.broker_holding_changes
 - volume: from top_volume/market_summary
 - market_position: true/false if in top_gainers/losers/volume lists
 - home_summary_presence: check 7 sub-arrays

@@ -47,7 +47,7 @@ class CallStats:
             self.categories["Dividend History"] += 1
         elif config.ENDPOINT_PROMOTER_LOCK in path:
             self.categories["Promoter Lock"] += 1
-        elif config.ENDPOINT_DEALER_CUMULATIVE in path:
+        elif config.ENDPOINT_BROKER_HOLDING_CHANGES in path:
             self.categories["Dealer Cumulative"] += 1
         elif config.ENDPOINT_STOCK_FUNDAMENTALS in path:
             self.categories["Stock Fundamentals"] += 1
@@ -608,7 +608,7 @@ async def fetch_promoter_lock() -> list[dict]:
     
     return []
 
-async def fetch_dealer_cumulative(symbol: str = None) -> dict:
+async def fetch_broker_holding_changes(symbol: str = None) -> dict:
     """
     Fetches cumulative dealer (broker) holdings changes.
     """
@@ -616,11 +616,11 @@ async def fetch_dealer_cumulative(symbol: str = None) -> dict:
     if symbol:
         params["symbol"] = symbol
         
-    data = await _get(config.ENDPOINT_DEALER_CUMULATIVE, params)
+    data = await _get(config.ENDPOINT_BROKER_HOLDING_CHANGES, params)
     if isinstance(data, dict):
         return data
     logger.warning(
-        f"fetch_dealer_cumulative({symbol}): "
+        f"fetch_broker_holding_changes({symbol}): "
         f"API returned non-dict type {type(data).__name__}. "
         f"Value: {str(data)[:200]}"
     )
@@ -1101,18 +1101,18 @@ async def fetch_all_per_stock(
     sector_by_symbol so fetch_price_performance gets the right sector param.
 
     Returns dict keyed as:
-      broker_holdings__{sym}__{range}, dealer_cumulative__{sym},
+      broker_holdings__{sym}__{range}, broker_holding_changes__{sym},
       price_summary__{sym}, price_performance__{sym},
       stock_financials__{sym}, financials_menu__{sym}
     """
     if steps_requested is None:
         steps_requested = {
-            "broker-holdings", "dealer", "price-summary",
+            "broker-holdings", "broker-holding-changes", "price-summary",
             "price-performance", "stock-financials", "financials-menu",
         }
 
     per_stock_steps = {
-        "broker-holdings", "dealer", "price-summary",
+        "broker-holdings", "broker-holding-changes", "price-summary",
         "price-performance", "stock-financials", "financials-menu",
     }
     active = steps_requested & per_stock_steps
@@ -1135,9 +1135,9 @@ async def fetch_all_per_stock(
                 tasks.append(_limited_broker_holdings(sym, r))
                 keys.append(f"broker_holdings__{sym}__{r}")
 
-        if "dealer" in active:
-            tasks.append(_limited_dealer_cumulative(sym))
-            keys.append(f"dealer_cumulative__{sym}")
+        if "broker-holding-changes" in active:
+            tasks.append(_limited_broker_holding_changes(sym))
+            keys.append(f"broker_holding_changes__{sym}")
 
         if "price-summary" in active:
             tasks.append(_limited_price_summary(sym))
@@ -1195,9 +1195,9 @@ async def _limited_financials_menu(symbol: str) -> Any:
         return await fetch_financials_menu(symbol)
 
 
-async def _limited_dealer_cumulative(symbol: str) -> Any:
+async def _limited_broker_holding_changes(symbol: str) -> Any:
     async with _get_semaphore():
-        return await fetch_dealer_cumulative(symbol)
+        return await fetch_broker_holding_changes(symbol)
 
 
 async def _limited_broker_holdings(symbol: str, date_range: str) -> Any:

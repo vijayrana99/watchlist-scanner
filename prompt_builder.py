@@ -44,7 +44,7 @@ def build_payload(
     broker_registry: dict,
     dividend_history: list = None,
     promoter_lock: list = None,
-    dealer_cumulative: dict = None,
+    broker_holding_changes: dict = None,
     price_performance: dict = None,
     financial_statements: dict = None,
     broker_flips: list = None,

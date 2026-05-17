@@ -34,7 +34,7 @@ ENDPOINT_TOP_ACCUMULATION = "/sastoshare/floorsheet/top-accumulation"
 ENDPOINT_BROKER_PICKS = "/sastoshare/ajax/floorsheet/broker-picks"
 ENDPOINT_BROKER_HOLDINGS = "/sastoshare/swing-traders/floor-sheet"
 ENDPOINT_PROMOTER_LOCK = "/sastoshare/ajax/promoter_lock"
-ENDPOINT_DEALER_CUMULATIVE = "/sastoshare/dealers/filter/cumulative"
+ENDPOINT_BROKER_HOLDING_CHANGES = "/sastoshare/dealers/filter/cumulative"
 
 # Market Summary Endpoints
 ENDPOINT_GAINER_LOOSER = "/sastoshare/home-summary/looser-gainer"

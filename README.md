@@ -61,7 +61,7 @@ python run_analysis.py --steps top-accumulation broker-picks looser-gainer
 python run_analysis.py --steps top-accumulation broker-picks looser-gainer nepse-index home-summary dividend-history promoter-lock sector-growth
 
 # Per-stock steps for specific symbols
-python run_analysis.py --steps fundamentals broker-holdings dealer price-summary price-performance stock-financials --symbols NICA NABIL ADBL
+python run_analysis.py --steps fundamentals broker-holdings broker-holding-changes price-summary price-performance stock-financials --symbols NICA NABIL ADBL
 
 # Fresh login (ignores cached session)
 rm session.json && python run_analysis.py

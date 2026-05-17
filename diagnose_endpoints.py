@@ -63,7 +63,7 @@ async def main():
         )
         import time
         time.sleep(2)
-        data = await fetcher.fetch_dealer_cumulative("SOHL")
+        data = await fetcher.fetch_broker_holding_changes("SOHL")
         logger.info(f"Type: {type(data).__name__}")
         if isinstance(data, dict):
             logger.info(f"  Keys: {list(data.keys())}")
@@ -80,7 +80,7 @@ async def main():
     # 4. Test Dealer Cumulative for a symbol that had partial data (SOHL inner)
     logger.info("\n--- Test: Dealer Cumulative (RLEL - was empty) ---")
     try:
-        data = await fetcher.fetch_dealer_cumulative("RLEL")
+        data = await fetcher.fetch_broker_holding_changes("RLEL")
         logger.info(f"Type: {type(data).__name__}")
         if isinstance(data, dict):
             logger.info(f"  Keys: {list(data.keys())}")
