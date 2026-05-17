@@ -3,7 +3,7 @@ compiler.py — Reads consolidated {type}_compact.json files and produces compil
 
 Pipeline:
   output_manager compilers → per‑symbol/range intermediates
-  consolidator.py          → 13 unified {type}_compact.json
+  consolidator.py          → 12 unified {type}_compact.json
   compiler.py              → compiled.json (AI‑ready)
 """
 
@@ -132,10 +132,37 @@ def _gl_lists(gl: dict | None) -> tuple:
 
 
 def _hs_turnover(hs: dict | None) -> dict:
-    """home_summary compact: {today: [...], weekly: [...], monthly: [...], _turnover_daily: ...}."""
+    """home_summary compact: filter today/weekly/monthly to top 20 by turnover."""
     if not isinstance(hs, dict):
         return {}
-    return hs
+
+    # Turnover index per period: today=3 (session), weekly=5 (period), monthly=5 (period)
+    period_config = {
+        "today":   3,   # session_turnover
+        "weekly":  5,   # period_turnover
+        "monthly": 5,   # period_turnover
+    }
+
+    # Put meta + schema first, then period data
+    result = {}
+    for k in ("meta", "schema"):
+        if k in hs:
+            result[k] = hs[k]
+
+    for period, idx in period_config.items():
+        data = hs.get(period)
+        if not isinstance(data, list) or not data:
+            result[period] = []
+            continue
+        # Sort by turnover at idx (descending), keep top 20
+        sorted_data = sorted(
+            (item for item in data if isinstance(item, list) and len(item) > idx and item[idx]),
+            key=lambda x: x[idx],
+            reverse=True,
+        )[:20]
+        result[period] = sorted_data
+
+    return result
 
 
 def _div_list(dh: dict | None) -> list:
@@ -211,7 +238,7 @@ def compile(date_str: str) -> dict:
         "gainer_loser":      _load_compact(date_str, "gainer_loser"),
         "nepse_index":       _load_compact(date_str, "nepse_index"),
         "home_summary":      _load_compact(date_str, "home_summary"),
-        "dividend_history":  _load_compact(date_str, "dividend_history"),
+        # "dividend_history":  _load_compact(date_str, "dividend_history"),  # removed
         "promoter_lock":     _load_compact(date_str, "promoter_lock"),
         "broker_picks":      _load_compact(date_str, "broker_picks"),
         "broker_holdings":   _load_compact(date_str, "broker_holdings"),
@@ -226,8 +253,16 @@ def compile(date_str: str) -> dict:
     nepse_index, nepse_chg = _latest_nepse(compacts["nepse_index"])
     top_gainers, top_losers = _gl_lists(compacts["gainer_loser"])
     home_summary = _hs_turnover(compacts["home_summary"])
-    dividend_history = _div_list(compacts["dividend_history"])
-    promoter_lock = _promo_list(compacts["promoter_lock"])
+    dividend_history = []  # removed — not needed for short-term analysis
+    # dividend_history = _div_list(compacts["dividend_history"])  # old
+    # promoter_lock: wrap data with schema for inline compact format
+    pl_compact = compacts["promoter_lock"]
+    promoter_lock_data = _promo_list(pl_compact)
+    promoter_lock = {
+        "schema": pl_compact.get("schema", []) if isinstance(pl_compact, dict) else [],
+        "_note": "NEPSE promoter lock-in expiry data — next-90-day window only",
+        "data": promoter_lock_data,
+    }
     accum = _accum_dict(compacts["top_accumulation"])
     dist = _dist_dict(compacts["top_distribution"])
     broker_holdings = _bh_dict(compacts["broker_holdings"])
@@ -235,16 +270,21 @@ def compile(date_str: str) -> dict:
     price_performance = _pp_dict(compacts["price_performance"])
     sector_growth = _sg_dict(compacts["sector_growth"])
 
-    top_volume = home_summary.get("turnover_daily", []) if isinstance(home_summary, dict) else []
+    # top_volume: extract from home_summary today data and compact
+    top_volume_schema = ["symbol", "last_price", "percent_change", "turnover"]
+    top_volume_data = []
+    if isinstance(home_summary, dict):
+        today = home_summary.get("today", [])
+        if isinstance(today, list):
+            valid = [row for row in today
+                     if isinstance(row, list) and len(row) >= 4 and row[3]]
+            top_volume_data = sorted(valid, key=lambda x: x[3], reverse=True)[:20]
 
-    # Fallback: home_summary compact stores today as arrays [symbol, ltp, chg%, turnover]
-    # Load raw for dict-format turnover_daily if compact doesn't have it
-    if not top_volume:
-        hs_raw = _load_raw(date_str, "home_summary.json")
-        if isinstance(hs_raw, dict):
-            top_volume = hs_raw.get("turnover_daily") or []
-    if not isinstance(top_volume, list):
-        top_volume = []
+    top_volume = {
+        "schema": top_volume_schema,
+        "_note": "Top 20 stocks by session turnover (descending)",
+        "data": top_volume_data,
+    }
 
     # Financials from raw
     sector_by_symbol, financials_by_symbol, w52_by_symbol = _build_financials(date_str)
@@ -263,17 +303,17 @@ def compile(date_str: str) -> dict:
         "analysis_date":            date_str,
         "nepse_index":              nepse_index,
         "nepse_change_pct":         nepse_chg,
-        "accum_today":              accum.get("today", {}),
-        "accum_1w":                 accum.get("1_week", {}),
-        "accum_2w":                 accum.get("2_week", {}),
-        "dist_today":               dist.get("today", {}),
-        "dist_1w":                  dist.get("1_week", {}),
-        "dist_2w":                  dist.get("2_week", {}),
-        "top_gainers":              top_gainers,
-        "top_losers":               top_losers,
+        "accumulation_today":       accum.get("today", {}),
+        "accumulation_1_week":      accum.get("1_week", {}),
+        "accumulation_2_week":      accum.get("2_week", {}),
+        "distribution_today":        dist.get("today", {}),
+        "distribution_1_week":       dist.get("1_week", {}),
+        "distribution_2_week":       dist.get("2_week", {}),
+        # "top_gainers":              top_gainers,  # removed — turnover-based priority
+        # "top_losers":               top_losers,   # removed
         "top_volume":               top_volume,
         "home_summary":             home_summary,
-        "dividend_history":         dividend_history,
+        # "dividend_history":         dividend_history,  # removed
         "promoter_lock":            promoter_lock,
         "broker_holdings":          broker_holdings,
         "dealer_cumulative":        dealer_cumulative,
@@ -293,7 +333,7 @@ def compile(date_str: str) -> dict:
     }
 
     logger.info(
-        f"[compiler] compiled.json: {loaded}/13 compacts loaded, "
+        f"[compiler] compiled.json: {loaded}/12 compacts loaded, "
         f"{len(financials_by_symbol)} symbols with financials"
     )
 
@@ -301,7 +341,7 @@ def compile(date_str: str) -> dict:
         "meta": {
             "date":             date_str,
             "compacts_loaded":  loaded,
-            "compacts_expected": 13,
+            "compacts_expected": 12,
             "_fetched_at":      _now_iso(),
         },
         "payload_kwargs": payload_kwargs,

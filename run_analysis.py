@@ -12,10 +12,10 @@ Usage:
 
 Step names (use with --steps):
   Global   : top-accumulation  broker-picks  looser-gainer  nepse-index
-             home-summary  dividend-history  promoter-lock  sector-growth
+             home-summary  promoter-lock  sector-growth
   Per-stock: broker-holdings  dealer  fundamentals
              price-summary  price-performance  stock-financials  financials-menu
-  AI       : ai
+  Other    : compile  ai
 """
 
 import argparse
@@ -54,7 +54,7 @@ GLOBAL_STEPS = {
     "looser-gainer",
     "nepse-index",
     "home-summary",
-    "dividend-history",
+    # "dividend-history",  # removed — not needed for short-term analysis
     "promoter-lock",
     "sector-growth",
 }
@@ -69,7 +69,7 @@ PER_STOCK_STEPS = {
     "financials-menu",
 }
 
-ALL_STEPS = GLOBAL_STEPS | PER_STOCK_STEPS | {"ai"}
+ALL_STEPS = GLOBAL_STEPS | PER_STOCK_STEPS | {"ai", "compile"}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -267,9 +267,15 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
 def _build_helper_sets(raw_data):
     TOP_VOLUME_N = 30
     top_volume_symbols = set()
-    if isinstance(raw_data.get("top_volume"), list):
+    tv = raw_data.get("top_volume")
+    if isinstance(tv, dict):
+        # compact format: data is [[symbol, ...], ...]
+        for row in (tv.get("data") or []):
+            if isinstance(row, list) and row:
+                top_volume_symbols.add(row[0])
+    elif isinstance(tv, list):
         vol_sorted = sorted(
-            raw_data["top_volume"],
+            tv,
             key=lambda x: float(x.get("turn_over_sum", 0) or 0),
             reverse=True,
         )
@@ -448,7 +454,7 @@ async def main():
     args = parse_args()
     date_str = args.date or datetime.now().strftime("%Y-%m-%d")
     steps_to_run = set(args.steps) if args.steps else set(ALL_STEPS)
-    fetch_steps = steps_to_run - {"ai"}
+    fetch_steps = steps_to_run - {"ai", "compile"}
 
     logger.info("=" * 60)
     logger.info("NEPSE Intelligence Platform - Starting")
@@ -496,6 +502,20 @@ async def main():
     dealer_symbols = []
     watchlist_symbols = set()
 
+    # --- Compile-only step (no API calls, no AI — reads existing compacts) ---
+    if "compile" in steps_to_run and "ai" not in steps_to_run and not fetch_steps:
+        if not args.from_compiled:
+            consolidator.consolidate_all(date_str)
+        compiled = compiler.compile(date_str)
+        output_manager.save_json(compiled, date_str, "compiled.json", force=True)
+        logger.success(
+            f"compiled.json saved: {len(compiled['payload_kwargs'])} keys, "
+            f"{compiled['meta']['compacts_loaded']}/{compiled['meta']['compacts_expected']} compacts"
+        )
+        if args.symbols:
+            logger.warning("--symbols has no effect on compile step.")
+        sys.exit(0)
+
     # ══════════════════════════════════════════════════════════════════════════
     # FETCH PHASE
     # ══════════════════════════════════════════════════════════════════════════
@@ -517,8 +537,8 @@ async def main():
                 output_manager.compile_nepse_index(date_str, force=args.force)
             if "home-summary" in steps_to_run:
                 output_manager.compile_home_summary(date_str, force=args.force)
-            if "dividend-history" in steps_to_run:
-                output_manager.compile_dividend_history(date_str, force=args.force)
+            # if "dividend-history" in steps_to_run:  # removed — not needed for short-term analysis
+            #     output_manager.compile_dividend_history(date_str, force=args.force)
             if "promoter-lock" in steps_to_run:
                 output_manager.compile_promoter_lock(date_str, force=args.force)
             if "top-accumulation" in steps_to_run:
@@ -714,6 +734,11 @@ async def main():
                                 sector_by_symbol[sym] = sector
                     except Exception as e:
                         logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
+                        # Abort any pending navigation to prevent cascading failures
+                        try:
+                            await batch_page.evaluate("() => window.stop()")
+                        except Exception:
+                            pass
 
                 # Close batch context — prevents EPIPE propagation across batches
                 await ctx.close()
@@ -737,6 +762,10 @@ async def main():
                     await fetcher.human_delay(2.0, 5.0)
                 except Exception as e:
                     logger.warning(f"Failed to navigate for {symbol}: {e}")
+                    try:
+                        await page.evaluate("() => window.stop()")
+                    except Exception:
+                        pass
                 broker_holdings[symbol] = {}
                 for date_range in config.BROKER_HOLDING_RANGES:
                     try:
@@ -753,18 +782,18 @@ async def main():
                 for rng, data in ranges.items():
                     output_manager.save_json(data, date_str, f"broker_holdings__{sym}__{rng}.json", force=args.force)
 
-        # --- Dividend history ---
-        if "dividend-history" in per_stock_needed:
-            logger.debug(f"Fetching dividend history for {len(watchlist_symbols)} symbol(s)...")
-            try:
-                await page.goto(config.BASE_API_URL + "/sastoshare/dividend-book/book-trend", wait_until="domcontentloaded")
-                await login.wait_for_cloudflare(page, timeout_ms=15000)
-                await fetcher.human_delay(1.5, 3.0)
-                all_div = await fetcher.fetch_dividend_history()
-                raw_data["dividend_history"] = [item for item in all_div if item.get("symbol") in watchlist_symbols]
-                output_manager.save_json(raw_data["dividend_history"], date_str, "dividend_history.json", force=args.force)
-            except Exception as e:
-                logger.error(f"Failed to fetch dividend history: {e}")
+        # --- Dividend history (REMOVED — not needed for short-term analysis) ---
+        # if "dividend-history" in per_stock_needed:
+        #     logger.debug(f"Fetching dividend history for {len(watchlist_symbols)} symbol(s)...")
+        #     try:
+        #         await page.goto(config.BASE_API_URL + "/sastoshare/dividend-book/book-trend", wait_until="domcontentloaded")
+        #         await login.wait_for_cloudflare(page, timeout_ms=15000)
+        #         await fetcher.human_delay(1.5, 3.0)
+        #         all_div = await fetcher.fetch_dividend_history()
+        #         raw_data["dividend_history"] = [item for item in all_div if item.get("symbol") in watchlist_symbols]
+        #         output_manager.save_json(raw_data["dividend_history"], date_str, "dividend_history.json", force=args.force)
+        #     except Exception as e:
+        #         logger.error(f"Failed to fetch dividend history: {e}")
 
         # --- Promoter lock ---
         if "promoter-lock" in per_stock_needed:
@@ -879,25 +908,25 @@ async def main():
             # Extract all fields prompt_builder needs
             nepse_index_val = pk["nepse_index"]
             nepse_change_pct_val = pk["nepse_change_pct"]
-            accum_today = pk["accum_today"]
-            accum_1w = pk["accum_1w"]
-            accum_2w = pk["accum_2w"]
-            dist_today = pk["dist_today"]
-            dist_1w = pk["dist_1w"]
-            dist_2w = pk["dist_2w"]
-            top_gainers = pk["top_gainers"]
-            top_losers = pk["top_losers"]
-            top_volume = pk.get("top_volume") or []
-            home_summary = pk.get("home_summary") or {}
-            dividend_history = pk.get("dividend_history") or []
-            promoter_lock = pk.get("promoter_lock") or []
-            broker_holdings = pk.get("broker_holdings") or {}
-            dealer_cumulative = pk.get("dealer_cumulative") or {}
-            price_performance_by_symbol = pk.get("price_performance") or {}
-            financial_statements_by_symbol = pk.get("financial_statements") or {}
-            financials_by_symbol = pk.get("financials_by_symbol") or {}
-            w52_by_symbol = pk.get("w52_by_symbol") or {}
-            sector_by_symbol = pk.get("sector_by_symbol") or {}
+            accum_today = pk["accumulation_today"]
+            accum_1w = pk["accumulation_1_week"]
+            accum_2w = pk["accumulation_2_week"]
+            dist_today = pk["distribution_today"]
+            dist_1w = pk["distribution_1_week"]
+            dist_2w = pk["distribution_2_week"]
+            top_gainers = pk.get("top_gainers") or []
+            top_losers = pk.get("top_losers") or []
+            top_volume = pk["top_volume"]
+            home_summary = pk["home_summary"]
+            dividend_history = pk["dividend_history"]
+            promoter_lock = pk["promoter_lock"]
+            broker_holdings = pk["broker_holdings"]
+            dealer_cumulative = pk["dealer_cumulative"]
+            price_performance_by_symbol = pk["price_performance"]
+            financial_statements_by_symbol = pk["financial_statements"]
+            financials_by_symbol = pk["financials_by_symbol"]
+            w52_by_symbol = pk["w52_by_symbol"]
+            sector_by_symbol = pk["sector_by_symbol"]
             buy_candidates = []
             sell_candidates = []
             caution_symbols = []
@@ -964,7 +993,15 @@ async def main():
             raw_data["top_distribution"] = {"today": dist_today, "1_week": dist_1w, "2_week": dist_2w}
 
             # Build helper sets for scoring
-            top_volume_symbols = {item["symbol"] for item in top_volume if isinstance(item, dict) and item.get("symbol")}
+            # top_volume may be compact {schema, _note, data} or legacy [{symbol, ltp, ...}]
+            if isinstance(top_volume, dict):
+                # compact format: data is [[symbol, ltp, pct_chg, turnover], ...]
+                tv_data = top_volume.get("data", [])
+                top_volume_symbols = {row[0] for row in tv_data if isinstance(row, list) and row}
+            elif isinstance(top_volume, list):
+                top_volume_symbols = {item["symbol"] for item in top_volume if isinstance(item, dict) and item.get("symbol")}
+            else:
+                top_volume_symbols = set()
             top_gainer_symbols = {item[0] for item in top_gainers if isinstance(item, list) and item}
             top_loser_symbols = {item[0] for item in top_losers if isinstance(item, list) and item}
             upper_circuits = set()

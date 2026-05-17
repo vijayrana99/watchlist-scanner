@@ -129,7 +129,8 @@ async def verify_page_loaded(page: Page, expected_path_fragment: str = "") -> bo
 async def ensure_authenticated(context: BrowserContext, page: Page) -> bool:
     """
     Ensures the browser context is authenticated with nepsealpha.com.
-    Attempts session restore first, then performs fresh login if needed.
+    Always performs a fresh login — session restore is skipped to guarantee
+    the FSK key reflects the current date, not a prior session.
 
     Parameters:
         context: Playwright BrowserContext
@@ -141,40 +142,10 @@ async def ensure_authenticated(context: BrowserContext, page: Page) -> bool:
     Raises:
         Exception if fresh login fails.
     """
+    # Always fresh login — skip session restore to avoid stale FSK dates
     session_file = config.SESSION_FILE
-
-    # ATTEMPT SESSION RESTORE
     if session_file.exists():
-        logger.info("Attempting session restore...")
-        try:
-            with open(session_file, "r") as f:
-                cookies = json.load(f)
-            await context.add_cookies(cookies)
-            await page.goto(config.CHART_URL)
-            await wait_for_cloudflare(page)
-            await page.wait_for_load_state("domcontentloaded")
-
-            current_url = page.url
-            if "/login" in current_url:
-                logger.warning("Session expired (redirected to /login). Performing fresh login...")
-                session_file.unlink(missing_ok=True)
-            else:
-                # Check if login form is visible on the page
-                login_form = await page.query_selector('input[name="email"], input[type="email"]')
-                if login_form:
-                    logger.warning("Session expired (login form visible). Performing fresh login...")
-                    session_file.unlink(missing_ok=True)
-                else:
-                    logger.info("Session restored from disk ✓")
-                    return True
-
-        except json.JSONDecodeError as e:
-            logger.warning(f"Session file is invalid JSON: {e}. Deleting and performing fresh login...")
-            session_file.unlink(missing_ok=True)
-        except Exception as e:
-            logger.warning(f"Session restore failed: {e}. Performing fresh login...")
-            session_file.unlink(missing_ok=True)
-
+        session_file.unlink(missing_ok=True)
     return await _perform_fresh_login(context, page)
 
 

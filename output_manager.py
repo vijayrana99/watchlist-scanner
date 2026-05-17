@@ -415,7 +415,7 @@ def compile_home_summary(date_str: str, force: bool = False) -> Path | None:
     compiled = {
         "meta": {
             "trading_date": date_str,
-            "note": "Prices reflect last traded session. Not live.",
+            "note": "Prices reflect last traded session.",
             "section_guide": {
                 "today": "Last traded day data. percent_change is vs previous trading day close.",
                 "weekly": "Rolling 7-day window. previous_price is price at week start. percent_change is vs week-open.",
@@ -500,10 +500,11 @@ def compile_dividend_history(date_str: str, force: bool = False) -> Path | None:
 
 def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
     """
-    Reads promoter_lock.json, filters to records with lock expiry within
-    last 1 year or in the future, and writes promoter_lock_compact.json.
+    Reads promoter_lock.json, keeps only records with lock expiry within the
+    next 3 months from today, and writes promoter_lock_compact.json.
 
-    Expired >1 year ago records are dropped to reduce noise.
+    Already-expired and far-future locks are dropped — only imminent
+    expiries matter for short-term analysis.
     """
     raw = load_json(date_str, "promoter_lock.json")
     if not isinstance(raw, list) or not raw:
@@ -512,9 +513,9 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
 
     schema = [
         "symbol", "listed_date", "public_holding", "promoter_holding",
-        "lock_expiry_date", "price_change_before_1_month",
-        "price_change_after_1_month", "mutual_fund_lock_date",
-        "shares_outstanding", "current_close_price", "sector",
+        "end_of_lock_period", "price_before_1_month",
+        "price_after_1_month", "mf_lock_date",
+        "shares_outstanding", "close", "formatted_sector",
     ]
 
     def _n(v):
@@ -525,25 +526,28 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
         except (ValueError, TypeError):
             return v
 
-    from datetime import datetime
-    cutoff = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    try:
-        cutoff = cutoff.replace(year=cutoff.year - 1)
-    except ValueError:
-        cutoff = cutoff.replace(year=cutoff.year - 1, day=28)
+    from datetime import datetime, timedelta
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    three_months_ahead = today + timedelta(days=90)
 
     rows = []
     dropped = 0
 
     for r in raw:
         expiry = r.get("end_of_lock_period")
-        if expiry:
-            try:
-                if datetime.strptime(expiry, "%Y-%m-%d") < cutoff:
-                    dropped += 1
-                    continue
-            except ValueError:
-                pass
+        if not expiry:
+            dropped += 1
+            continue
+        try:
+            exp_date = datetime.strptime(expiry, "%Y-%m-%d")
+        except ValueError:
+            dropped += 1
+            continue
+
+        # Keep only if expiring within next 90 days (not expired, not far future)
+        if exp_date < today or exp_date > three_months_ahead:
+            dropped += 1
+            continue
 
         md = r.get("master_data") or {}
         pr = r.get("price") or {}
@@ -571,13 +575,13 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
                 "listed_date": "Date the stock was listed on NEPSE",
                 "public_holding": "Fraction of shares held by public",
                 "promoter_holding": "Fraction of shares held by promoters",
-                "lock_expiry_date": "Date promoter lock-in period ends",
-                "price_change_before_1_month": "Price return 1 month before lock expiry (decimal)",
-                "price_change_after_1_month": "Price return 1 month after lock expiry (decimal)",
-                "mutual_fund_lock_date": "Date mutual fund lock-in ends (if applicable)",
+                "end_of_lock_period": "Date promoter lock-in period ends",
+                "price_before_1_month": "Price return 1 month before lock expiry (decimal)",
+                "price_after_1_month": "Price return 1 month after lock expiry (decimal)",
+                "mf_lock_date": "Date mutual fund lock-in ends (if applicable)",
                 "shares_outstanding": "Total shares outstanding",
-                "current_close_price": "Latest closing price (NPR)",
-                "sector": "Market sector",
+                "close": "Latest closing price (NPR)",
+                "formatted_sector": "Market sector",
             },
         },
         "schema": schema,
@@ -589,7 +593,7 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
         json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
     logger.info(
         f"[output_manager] promoter_lock_compact.json: "
-        f"{len(rows)} records ({dropped} expired >1yr dropped)"
+        f"{len(rows)} records ({dropped} dropped — only next-90-day expiries kept)"
     )
     return out_path
 
@@ -700,7 +704,8 @@ def compile_broker_holdings(
         hold_avg = (buy_val - sell_val) / hold_qty
         gain_pct = (ltp - hold_avg) / hold_avg * 100
 
-    Sorted by hold_qty descending; only brokers with hold_qty > 0 included.
+    Sorted by hold_qty descending; top 10 (highest holders) + bottom 10
+    (highest distributors/sellers) included per range.
     """
     import config as _cfg
     ranges: dict = {}
@@ -745,15 +750,15 @@ def compile_broker_holdings(
             brokers[s]["sell_qty"] += q
             brokers[s]["sell_val"] += a
 
-        # ---- compute derived metrics ----
+        # ---- compute derived metrics (include all brokers, positive and negative) ----
         rows = []
         for bro, v in brokers.items():
             net = v["buy_qty"] - v["sell_qty"]
-            if net <= 0:
+            if net == 0 and v["buy_qty"] == 0 and v["sell_qty"] == 0:
                 continue
             buy_avg = round(v["buy_val"] / v["buy_qty"], 2) if v["buy_qty"] else None
             sell_avg = round(v["sell_val"] / v["sell_qty"], 2) if v["sell_qty"] else None
-            hold_avg = round((v["buy_val"] - v["sell_val"]) / net, 2)
+            hold_avg = round((v["buy_val"] - v["sell_val"]) / net, 2) if net else None
             gain = round((ltp - hold_avg) / hold_avg * 100, 2) if hold_avg else None
             rows.append([
                 int(bro),
@@ -769,10 +774,20 @@ def compile_broker_holdings(
         if not rows:
             continue
 
-        # sort by hold_qty descending
+        # sort by hold_qty descending, keep top 10 + bottom 10
         rows.sort(key=lambda r: r[5], reverse=True)
-        ranges[period] = {"ltp": ltp, "brokers": rows}
-        total_brokers += len(rows)
+        top10 = rows[:10]
+        bottom10 = rows[-10:] if len(rows) > 10 else []
+        # deduplicate if < 20 total (top and bottom overlap)
+        seen = set()
+        final = []
+        for r in top10 + bottom10:
+            key = r[0]
+            if key not in seen:
+                seen.add(key)
+                final.append(r)
+        ranges[period] = {"ltp": ltp, "brokers": final}
+        total_brokers += len(final)
         any_data = True
 
     if not any_data:

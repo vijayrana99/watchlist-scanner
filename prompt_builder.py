@@ -14,7 +14,7 @@ from scorer import StockScore
 import config
 import logger
 
-from system_prompt_v3_merged import SYSTEM_PROMPT, BUY_SYSTEM_PROMPT  # noqa: E402
+from system_prompt import SYSTEM_PROMPT, BUY_SYSTEM_PROMPT  # noqa: E402
 
 
 
@@ -160,9 +160,26 @@ def build_payload(
     # --- 4. dividend_history ---
     dividend_list = dividend_history if dividend_history else []
 
-    # --- 5. top_gainers, top_volume, market_summary ---
-    gainers_list = top_gainers if isinstance(top_gainers, list) else []
-    volume_list = top_volume if isinstance(top_volume, list) else []
+    # --- 5. market_summary ---
+    # top_volume may be compact {_s, data} or legacy [dict, ...]
+    if isinstance(top_volume, dict) and "data" in top_volume:
+        # compact format: convert arrays to dicts for AI compatibility
+        tv_schema = top_volume.get("schema", [])
+        volume_list = [
+            dict(zip(tv_schema, row))
+            for row in top_volume.get("data", [])
+            if isinstance(row, list)
+        ]
+        # Map compact names → legacy dict keys expected by system prompt
+        _field_map = {"last_price": "ltp", "turnover": "turn_over_sum"}
+        for item in volume_list:
+            for old_k, new_k in _field_map.items():
+                if old_k in item:
+                    item[new_k] = item.pop(old_k)
+    elif isinstance(top_volume, list):
+        volume_list = top_volume
+    else:
+        volume_list = []
 
     market_context = {}
     if nepse_index is not None:
@@ -179,7 +196,6 @@ def build_payload(
         "broker_picks": broker_picks,
         "broker_flips": broker_flips or [],
         "dividend_history": dividend_list,
-        "top_gainers": gainers_list,
         "top_volume": volume_list,
         "market_summary": home_summary or {},
     }

@@ -2112,9 +2112,15 @@ async def main() -> None:
             logger.error(f"Failed to fetch {key}: {e}")
 
     # Step 6: Prepare helper sets
+    # top_volume may be compact {schema, _note, data} or legacy [{symbol, ltp, ...}]
     top_volume_symbols: set = set()
-    if isinstance(raw_data.get("top_volume"), list):
-        for item in raw_data["top_volume"]:
+    tv = raw_data.get("top_volume")
+    if isinstance(tv, dict) and "data" in tv:
+        for row in (tv.get("data") or []):
+            if isinstance(row, list) and row:
+                top_volume_symbols.add(row[0])
+    elif isinstance(tv, list):
+        for item in tv:
             if isinstance(item, dict) and item.get("symbol"):
                 top_volume_symbols.add(item["symbol"])
 

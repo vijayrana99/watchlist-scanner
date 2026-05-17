@@ -972,9 +972,9 @@ async def fetch_all_global(
         tasks.append(_limited_home_summary())
         keys.append("home_summary")
 
-    if _should("dividend-history"):
-        tasks.append(_limited_dividend_history())
-        keys.append("dividend_history")
+    # if _should("dividend-history"):  # removed — not needed for short-term analysis
+    #     tasks.append(_limited_dividend_history())
+    #     keys.append("dividend_history")
 
     if _should("promoter-lock"):
         tasks.append(_limited_promoter_lock())

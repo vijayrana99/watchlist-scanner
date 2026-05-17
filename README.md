@@ -42,7 +42,7 @@ Edit `.env` with your values:
 | `HEADLESS` | Run browser in headless mode | `true` |
 | `PRE_FILTER_TOP_N` | Number of pre-filter candidates | `30` |
 | `WATCHLIST_SIZE` | Final watchlist entries | `20` |
-| `BROKER_HOLDINGS_MAX_SYMBOLS` | Symbols for broker holdings fetch | `10` |
+| `BROKER_HOLDINGS_MAX_SYMBOLS` | Symbols for broker holdings fetch | `20` |
 | `CONCURRENCY_LIMIT` | Max concurrent API connections | `8` |
 
 ### 4. Run
@@ -150,7 +150,7 @@ watchlist-scanner/
 ├── fetcher.py                 # 16 API endpoints + concurrent fetch orchestrators (incl. Inertia tearsheet)
 ├── scorer.py                  # Pre-filter scoring engine (buy/sell/caution)
 ├── prompt_builder.py          # Builds system prompt + user message for AI
-├── system_prompt_v3_merged.py # AI system prompt constant
+├── system_prompt.py          # AI system prompt constant
 ├── ai_client.py               # OpenRouter API client with JSON extraction
 ├── output.py                  # Terminal (rich) + JSON + HTML output
 ├── output_manager.py          # Per-call JSON persistence

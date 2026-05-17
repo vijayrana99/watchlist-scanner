@@ -29,7 +29,7 @@ The user message is a JSON object. Honest pipeline state notes:
 | `raw_snapshot` | Full pipeline data (see 2.8) |
 | `dividend_history` | 109 records, 19 symbols |
 | `top_gainers` | 10 stocks |
-| `top_volume` | ~270 stocks sorted by turnover |
+| `top_volume` | top 20 stocks by turnover |
 | `market_summary` | 7 sub-arrays |
 
 ### 2.1 `caution_symbols[]`
@@ -88,7 +88,7 @@ All distribution candidates:
 
 ### 2.6 `top_volume[]`
 
-~270 entries: `symbol`, `ltp` (string), `percent_change` (float), `turn_over_sum` (float).
+~20 entries (top by turnover): `symbol`, `ltp` (string), `percent_change` (float), `turn_over_sum` (float).
 
 ### 2.7 `market_summary`
 

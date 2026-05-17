@@ -11,7 +11,7 @@ Automate stock market analysis for the **Nepal Stock Exchange (NEPSE)** by:
 
 1. **Scraping** broker flow data from [nepsealpha.com](https://nepsealpha.com) (the SastoShare API) — which brokers are accumulating or distributing which stocks, across multiple timeframes.
 2. **Scoring** every stock using a pre-filter pipeline based on accumulation/distribution signals, volume, market position, and historical trends.
-3. **Enriching** top candidates with per-symbol deep data: broker holdings, dealer cumulative (net position changes), fundamentals (EPS/PE/BV/ROE), financial statements, dividend history, promoter lock periods, price performance.
+3. **Enriching** top candidates with per-symbol deep data: broker holdings, dealer cumulative (net position changes), fundamentals (EPS/PE/BV/ROE), financial statements, promoter lock periods, price performance. (Dividend history removed — short-term focus.)
 4. **Ranking** via an **AI analyst** (OpenRouter / OpenAI-compatible) that receives a structured JSON payload and returns a ranked watchlist, sell list, and excluded caution stocks with reasoning, risk flags, and fully populated per-symbol sections.
 5. **Outputting** terminal reports (rich), JSON, and self-contained HTML files.
 
@@ -29,7 +29,7 @@ watchlist-scanner/
 ├── fetcher.py               # All 14 nepsealpha API calls, retry logic, human delay simulation
 ├── scorer.py                # Pre-filter scoring engine (buy/sell/caution classification)
 ├── prompt_builder.py        # Builds system prompt + user message for the AI
-├── system_prompt_v3_merged.py  # The AI system prompt (role, ranking rules, output schema)
+├── system_prompt.py           # The AI system prompt (role, ranking rules, output schema)
 ├── ai_client.py             # OpenRouter API client with JSON extraction and retry
 ├── output.py                # Terminal (rich) + JSON + HTML output generation
 ├── output_manager.py        # Per-call JSON persistence under output/YYYY-MM-DD/ (v1.1)
@@ -78,9 +78,9 @@ python run_analysis.py --force                             # ignore cached files
 ### Step names
 | Category | Names |
 |----------|-------|
-| Global | `top-accumulation`, `broker-picks`, `looser-gainer`, `nepse-index`, `home-summary`, `dividend-history`, `promoter-lock` |
+| Global | `top-accumulation`, `broker-picks`, `looser-gainer`, `nepse-index`, `home-summary`, `promoter-lock`, `sector-growth` |
 | Per-stock | `broker-holdings`, `dealer`, `fundamentals`, `price-summary`, `price-performance`, `stock-financials`, `financials-menu` |
-| AI | `ai` |
+| Other | `compile`, `ai` |
 
 ---
 
@@ -93,7 +93,7 @@ python run_analysis.py --force                             # ignore cached files
 
 ### 3.2 Authentication
 4. Open Playwright browser (Chromium, headless by default).
-5. Attempt session restore from `session.json`. If valid, reuse cookies. Otherwise, fresh login:
+5. Always perform fresh login (session restore disabled — ensures FSK key reflects current date).
    - Navigate to `nepsealpha.com/login`
    - Handle Cloudflare Turnstile checkbox (4 fallback iframe selectors)
    - Fill email + password, submit
@@ -123,8 +123,8 @@ python run_analysis.py --force                             # ignore cached files
 22. Re-score with historical data, produce final candidate lists.
 
 ### 3.5 Per-Symbol Deep Data
-23. **Broker holdings** — for top `BROKER_HOLDINGS_MAX_SYMBOLS` (10) buy candidates: navigate to broker-holding page, fetch `/sastoshare/swing-traders/floor-sheet` for 5 ranges per symbol (up to 50 calls). Full API response saved to raw JSON; compact aggregation computed from all trades.
-24. **Dividend history** — 1 call: `/sastoshare/dividend-book/book-trend`, filtered client-side to watchlist symbols.
+23. **Broker holdings** — for top `BROKER_HOLDINGS_MAX_SYMBOLS` (20) buy-scored candidates. Selection chain: `scorer.score_buy_candidates()` ranks all stocks by accumulation/broker activity → `select_candidates()` takes top `PRE_FILTER_TOP_N` (30) → `run_analysis.py` iterates buy_candidates in score order, picking the first `BROKER_HOLDINGS_MAX_SYMBOLS` unique symbols as `holding_symbols`. Then navigates to broker-holding page, fetches `/sastoshare/swing-traders/floor-sheet` for 5 ranges per symbol (up to 100 calls). Full API response saved to raw JSON; compact aggregation computed from all trades.
+24. ~~**Dividend history** — 1 call: `/sastoshare/dividend-book/book-trend`, filtered client-side to watchlist symbols.~~ (Removed — short-term focus.)
 25. **Promoter lock** — 1 call: `/sastoshare/ajax/promoter_lock`, filtered to end dates >6 months from now.
 26. **Dealer cumulative** — 1 call per watchlist candidate: `/sastoshare/dealers/filter/cumulative?symbol=XXX`
 27. **Stock fundamentals** — per candidate: navigate to tearsheet page → wait for load → extract sector, EPS, PE, BV, ROE, market cap from `/ajax/signals/{symbol}` HTML
@@ -136,8 +136,8 @@ python run_analysis.py --force                             # ignore cached files
 
 ### 3.6 AI Analysis
 31. Build structured payload (`prompt_builder.py`):
-   - System prompt: loaded from `system_prompt_v3_merged.py` (~17,700 chars)
-   - User message: JSON with all aggregated data (accumulation flows, broker picks, holdings, dealer cumulative, fundamentals, financials, dividend history, promoter lock, market context, history, etc.)
+   - System prompt: loaded from `system_prompt.py` (~17,700 chars)
+   - User message: JSON with all aggregated data (accumulation flows, broker picks, holdings, dealer cumulative, fundamentals, financials, promoter lock, market context, history, etc. — dividend history, top_gainers, top_losers removed)
 32. Save pre-AI payloads to `output/` (JSON + TOON archives).
 33. Call OpenRouter (`openrouter.ai/api/v1`) — up to 3 retries on failure.
 34. Parse JSON response → extract `watchlist[]`, `sell_list[]`, `excluded_caution_stocks[]`.
@@ -161,7 +161,7 @@ python run_analysis.py --force                             # ignore cached files
 | 4 | `/sastoshare/home-summary/looser-gainer` | 2 | Global (gainer + looser) |
 | 5 | `/sastoshare/home-summary/prices` | 1 | Global (NEPSE index) |
 | 6 | `/sastoshare/home-summary/weekly-monthly-gain` | 1 | Global (home summary) |
-| 7 | `/sastoshare/dividend-book/book-trend` | 1 | Global (filtered client-side) |
+| 7 | ~~`/sastoshare/dividend-book/book-trend`~~ (removed) | — | — |
 | 8 | `/sastoshare/ajax/promoter_lock` | 1 | Global (filtered client-side) |
 | 9 | `/sastoshare/dealers/filter/cumulative` | 1 per symbol | Per-symbol |
 | 10 | `/ajax/signals/{symbol}` | 1 per symbol | Per-symbol |
@@ -266,7 +266,7 @@ HEADLESS=true
 OPENAI_MODEL=minimax/minimax-m2.5:free
 PRE_FILTER_TOP_N=50
 WATCHLIST_SIZE=20
-BROKER_HOLDINGS_MAX_SYMBOLS=10
+BROKER_HOLDINGS_MAX_SYMBOLS=20
 CONCURRENCY_LIMIT=8
 ```
 
@@ -359,7 +359,7 @@ CONCURRENCY_LIMIT=8
 
 1. **Never hallucinate URLs** — all API endpoints are in `config.py`, all fetch logic in `fetcher.py`.
 2. **Never guess data** — null means unavailable, `[]` means genuinely empty after searching.
-3. **System prompt is code** — loaded from `system_prompt_v3_merged.py` as a Python constant.
+3. **System prompt is code** — loaded from `system_prompt.py` as a Python constant.
 4. **Session is the source of truth** — `session.json` stores cookies + FSK; restored on restart.
 5. **AI handles ranking** — the pre-filter scorer narrows the field; the AI makes final picks with reasoning.
 6. **Defensive API calls** — every call retries 3 times with human-like delays to avoid rate limiting.
@@ -395,3 +395,20 @@ CONCURRENCY_LIMIT=8
 | 2026-05-13 | **NoneType crash fix**: `fetch_tearsheet_inertia` crashed with `'NoneType' object has no attribute 'get'` for 4 symbols. Root cause: API returns explicit `null` values; `.get(key, default)` doesn't catch those. Fixed with `.get(key) or {}` pattern on all 5 nested dicts. Also added Cloudflare resilience: re-apply stealth after page reload in `_get_with_browser_page`, and `wait_for_cloudflare` after all `page.goto()` calls. | AI agent |
 | 2026-05-13 | **Phase 1+2 accuracy fixes**: Revived 3 dead scoring rules (`supply_events_by_symbol` from dividend+promoter data, `upper_circuits` from gainer_loser, `top_volume` limited to top 30). Added signal reversal detection (−4), trend confirmation bonus (+3), weighted multi-broker bonus (broker tier weights), PE threshold alignment (scorer sell pe>50→pe>40, buy pe<config.PE_BUY_MAX). Enriched AI prompt with broker flips, broker significance, confidence criteria, cross-signal verification rules, and 4 new risk flags. PRE_FILTER_TOP_N increased to 50. Hardened `--from-compiled` for old compiled.json compatibility. Model changed to `openai/gpt-5-nano`. | AI agent |
 | 2026-05-13 | **Documentation**: Created `docs/marking-criteria.md` (comprehensive 17-section scoring reference with code line numbers, scoring formulas, pipeline gaps, compact schemas, worked examples). Created `docs/plans/2026-05-13-accuracy-fixes.md` (implementation plan). Updated PRIMER.md with all changes. | AI agent |
+| 2026-05-15 | **Dividend history removed**: Commented out `dividend-history` from `GLOBAL_STEPS`, fetcher, compiler payload, and system prompt. Not needed for short-term analysis. Freed 164K chars (~55K tokens) from AI prompt. Compact count dropped from 13→12. `no_dividend` risk flag removed. | AI agent |
+| 2026-05-15 | **Concurrency reduced**: `CONCURRENCY_LIMIT` lowered from 8→3 to avoid rate limiting during API scraping. | AI agent |
+| 2026-05-15 | **`--steps compile` added**: New CLI step that consolidates existing compacts and produces `compiled.json` — no API calls, no auth, no AI. | AI agent |
+| 2026-05-15 | **Compacted keys renamed**: `accum_today`→`accumulation_today`, `accum_1w`→`accumulation_1_week`, etc., `dist_*`→`distribution_*`. Full names in compiled.json payload. `--from-compiled` path updated. | AI agent |
+| 2026-05-15 | **Promoter lock filter changed**: From "drop expired >1 year" to "keep only next-90-day expiries". Reduced from 73→7 records (1.7 KB). Only imminent supply events matter for short-term analysis. | AI agent |
+| 2026-05-15 | **top_gainers/top_losers removed**: Removed from compiled.json payload, AI prompt, and system prompt. Scorer still uses them internally. Turnover-based priority over gainer/loser lists. | AI agent |
+| 2026-05-15 | **Top volume truncated**: Limited to top 20 stocks by `turn_over_sum` descending (was 271). Saved ~22K chars from AI prompt. | AI agent |
+| 2026-05-15 | **Home summary truncated**: `today`/`weekly`/`monthly` each limited to top 20 stocks by turnover (was 271-274 each). Saved ~48K chars (91% reduction). | AI agent |
+| 2026-05-15 | **Always fresh login**: `login.py:ensure_authenticated()` now always performs fresh login — session restore skipped to guarantee FSK key reflects current date, not a prior session. | AI agent |
+| 2026-05-15 | **Broker holdings: top 10 + bottom 10**: `compile_broker_holdings()` now includes ALL brokers (not just net-positive) and keeps top 10 holders + bottom 10 distributors per range, sorted by net holding descending. Shows who's accumulating AND who's distributing for each stock. | AI agent |
+| 2026-05-16 | **Cascading navigation fix**: `page.goto()` timeouts now abort pending navigation via `window.stop()` before continuing to next symbol. Prevents "interrupted by another navigation" cascade in fundamentals and broker-holdings loops. | AI agent |
+| 2026-05-16 | **System prompt renamed**: `system_prompt_v3_merged.py` → `system_prompt.py`. All imports and doc references updated. | AI agent |
+| 2026-05-17 | **Compact top_volume in compiled.json**: Changed from list of raw dicts to `{schema, _note, data}` compact format with columnar arrays (`symbol`, `last_price`, `percent_change`, `turnover`). Extracted from `home_summary.today`, top 20 by turnover. | AI agent |
+| 2026-05-17 | **Compact promoter_lock in compiled.json**: Wrapped data array with inline `{schema, _note, data}`. Schema field names updated: `lock_expiry_date`→`end_of_lock_period`, `price_change_before_1_month`→`price_before_1_month`, `price_change_after_1_month`→`price_after_1_month`, `mutual_fund_lock_date`→`mf_lock_date`, `current_close_price`→`close`, `sector`→`formatted_sector`. | AI agent |
+| 2026-05-17 | **Schema key renamed**: `_s` → `schema` in `compiled.json` (top_volume, promoter_lock) for consistency with home_summary and other compacts. | AI agent |
+| 2026-05-17 | **home_summary key order**: `meta` and `schema` now appear before period data (`today`/`weekly`/`monthly`) in compiled.json. | AI agent |
+| 2026-05-17 | **BROKER_HOLDINGS_MAX_SYMBOLS → 20**: Increased from 10 to 20. Full selection chain documented (scorer → select_candidates → buy_candidates iteration → holding_symbols). | AI agent |
