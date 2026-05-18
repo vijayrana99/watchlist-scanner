@@ -1138,6 +1138,7 @@ async def main():
             "output": watchlist_data,
         }
         session_store.save_session(session_data)
+        output.save_output(watchlist_data, session_data)
 
         logger.info("-" * 60)
         logger.success("Run complete.")
