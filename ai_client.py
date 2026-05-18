@@ -54,6 +54,9 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_message},
                     ],
+                    extra_body={
+                        "reasoning": {"effort": "high"},
+                    },
                 ),
                 timeout=180,
             )
