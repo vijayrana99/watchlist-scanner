@@ -172,7 +172,7 @@ async def _create_authenticated_request_context():
                 cookie_fsk = fetcher._load_fsk_from_cookies()
                 if cookie_fsk:
                     config.FSK = cookie_fsk
-                return playwright, browser, page
+                return playwright, browser, context, page
             if attempt == 1 and config.SESSION_FILE.exists():
                 logger.warning("Restored session cannot access SastoShare API. Forcing fresh login.")
                 config.SESSION_FILE.unlink(missing_ok=True)
@@ -506,7 +506,7 @@ async def main():
     # ══════════════════════════════════════════════════════════════════════════
 
     if fetch_steps:
-        playwright, browser, page = await _create_authenticated_request_context()
+        playwright, browser, context, page = await _create_authenticated_request_context()
         fetcher.set_browser_page(page)
 
         # --- Tier 1: Global independent APIs (concurrent via httpx) ---
@@ -677,9 +677,11 @@ async def main():
             logger.debug("Fetching stock fundamentals for watchlist symbols...")
             for batch_start in range(0, len(fund_symbols), SYMBOLS_PER_CONTEXT):
                 batch = fund_symbols[batch_start:batch_start + SYMBOLS_PER_CONTEXT]
-                # Fresh context per batch — isolates EPIPE to 10 symbols max
+                # Fresh context per batch — copy auth cookies to avoid login/Cloudflare
                 try:
                     ctx = await browser.new_context(**config.CONTEXT_OPTIONS)
+                    auth_cookies = await context.cookies()
+                    await ctx.add_cookies(auth_cookies)
                 except Exception as e:
                     logger.warning(f"Failed to create fresh context for batch {batch_start}: {e} — skipping batch")
                     continue
