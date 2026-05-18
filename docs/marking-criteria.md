@@ -1,6 +1,6 @@
 # NEPSE Intelligence Platform — Stock Marking Criteria
 
-> Version 3.0 — Last updated: 2026-05-13
+> **HISTORICAL** — Version 3.0 (2026-05-13). This document described the scorer-based pre-filtering engine. As of 2026-05-17, the scorer is commented out in favor of direct top-20-turnover analysis with AI broker-flow-first ranking. Kept for reference only. See `system_prompt.py` for current AI ranking criteria.
 > This document describes every scoring rule, signal, threshold, and risk flag used to mark stocks for the buy watchlist, sell list, and excluded-caution list. All values verified against source code.
 
 ---

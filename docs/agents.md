@@ -1,11 +1,8 @@
 # NEPSE Intelligence Platform — AI Agent Build Guide
 ## Complete Step-by-Step Implementation Instructions
 
-> **THIS DOCUMENT IS THE SOURCE OF TRUTH.**  
-> Every file name, path, function name, selector, URL, variable name, and code pattern  
-> in this guide is exact and authoritative. Do not infer, guess, or substitute anything  
-> that is not explicitly stated here. Where a placeholder appears, stop and wait for  
-> user input before proceeding.
+> **HISTORICAL — this document reflects the original build blueprint (v3.0).**
+> As of 2026-05-17 major changes: scorer removed, AI prompt simplified to broker-flow-first ranking, `dealer_cumulative` → `broker_holding_changes`, dual-call AI replaced with single call, `compiled.json` compacted, accumulation/distribution/financial_statements removed from AI pipeline. See `PRIMER.md` changelog and current `system_prompt.py` for up-to-date logic.
 
 ---
 
