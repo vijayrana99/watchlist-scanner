@@ -302,36 +302,8 @@ def compile(date_str: str) -> dict:
                 for sym, w52 in sorted(week_52_high_low.items())]
     week_52_high_low = {"schema": w52_schema, "data": w52_data}
 
-    # Financial statements — top turnover stocks only, loaded from compact
-    financial_statements: dict[str, Any] = {}
-    fs_compact = _load_compact(date_str, "stock_financials")
-    if isinstance(fs_compact, dict):
-        for sym, data in fs_compact.items():
-            if sym in top_turnover_symbols and not (isinstance(sym, str) and sym.startswith("_")):
-                if isinstance(data, dict) and "data" in data:
-                    financial_statements[sym] = data["data"]
-    # Fallback: load from raw JSON if no compacts available
-    if not financial_statements:
-        for fname in output_manager.list_available(date_str):
-            stem = fname.removesuffix(".json")
-            if stem.startswith("stock_financials__"):
-                sym = stem.removeprefix("stock_financials__")
-                if sym not in top_turnover_symbols:
-                    continue
-                data = _load_raw(date_str, fname)
-                if not isinstance(data, list) or not data:
-                    continue
-                by_year: dict[str, list] = {}
-                for row in data:
-                    fyv = str(row.get("fiscal_year_value", ""))
-                    if fyv and fyv != "72073":
-                        by_year.setdefault(fyv, []).append(row)
-                recent_years = sorted(by_year.keys(), reverse=True)[:1]
-                filtered = []
-                for fy in recent_years:
-                    filtered.extend(by_year[fy])
-                if filtered:
-                    financial_statements[sym] = filtered
+    # Financial statements — compiled but excluded from payload (separate use case)
+    # (fetch, compact, and consolidation remain active)
 
     payload_kwargs = {
         "analysis_date":            date_str,
@@ -346,7 +318,7 @@ def compile(date_str: str) -> dict:
         "broker_holdings":          broker_holdings,
         "broker_holding_changes":        broker_holding_changes,
         "price_performance":        price_performance,
-        "financial_statements":     financial_statements,
+        # "financial_statements":     financial_statements,  # removed — separate use case
         "sector_by_symbol":         sector_by_symbol,
         "financials_by_symbol":     financials_by_symbol,
         "week_52_high_low":            week_52_high_low,

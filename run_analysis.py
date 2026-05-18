@@ -936,7 +936,7 @@ async def main():
             broker_holdings = pk["broker_holdings"]
             broker_holding_changes = pk["broker_holding_changes"]
             price_performance_by_symbol = pk["price_performance"]
-            financial_statements_by_symbol = pk["financial_statements"]
+            financial_statements_by_symbol = {}
             financials_by_symbol = pk["financials_by_symbol"]
             week_52_high_low = pk["week_52_high_low"]
             sector_by_symbol = pk["sector_by_symbol"]
@@ -1112,7 +1112,6 @@ async def main():
                 price_performance=pk["price_performance"],
                 broker_holding_changes=pk.get("broker_holding_changes", {}),
                 promoter_lock=pk["promoter_lock"],
-                financial_statements=pk["financial_statements"],
             )
             watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
 

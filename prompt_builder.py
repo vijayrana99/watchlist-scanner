@@ -23,7 +23,6 @@ def build_payload(
     price_performance: dict = None,
     broker_holding_changes: dict = None,
     promoter_lock: dict = None,
-    financial_statements: dict = None,
 ) -> tuple:
     """Builds system prompt + user message. Returns (system_prompt_str, user_message_json_str)."""
 
@@ -47,16 +46,6 @@ def build_payload(
         if isinstance(latest, list):
             return {schema[i]: latest[i] for i in range(min(len(schema), len(latest)))}
         return latest
-
-    def _parse_financials(fs_data: list) -> dict:
-        """Convert compact financials [[fy, fy_val, sector, particular, value], ...] to key-value."""
-        if not isinstance(fs_data, list):
-            return {}
-        result = {}
-        for row in fs_data:
-            if isinstance(row, list) and len(row) >= 5:
-                result[row[3]] = row[4]  # particular → value
-        return result
 
     def _bh_extract(sym: str, bh_data: dict) -> dict | None:
         """Extract broker_holdings per-range detail for a symbol."""
@@ -117,7 +106,6 @@ def build_payload(
                         pl["promoter_holding_pct"] = r[3] if len(r) > 3 else None
                         pl["public_holding_pct"] = r[2] if len(r) > 2 else None
                     break
-        fs_raw = (financial_statements or {}).get(sym)
 
         entry = {
             "symbol": sym,
@@ -169,10 +157,6 @@ def build_payload(
         # Promoter lock
         if pl:
             entry["promoter_lock"] = pl
-
-        # Financial statements
-        if fs_raw:
-            entry["financial_statements"] = _parse_financials(fs_raw)
 
         stocks.append(entry)
 
