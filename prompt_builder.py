@@ -16,12 +16,6 @@ def build_payload(
     nepse_change_pct: Optional[float],
     top_volume: dict,
     home_summary: dict,
-    accumulation_today: dict,
-    accumulation_1_week: dict,
-    accumulation_2_week: dict,
-    distribution_today: dict,
-    distribution_1_week: dict,
-    distribution_2_week: dict,
     broker_holdings: dict,
     sector_by_symbol: dict,
     financials_by_symbol: dict,
@@ -63,22 +57,6 @@ def build_payload(
             if isinstance(row, list) and len(row) >= 5:
                 result[row[3]] = row[4]  # particular → value
         return result
-
-    def _accum_groups(sym: str, data: dict) -> list:
-        """Extract broker IDs accumulating this symbol from {broker_id: [[sym, qty, pct], ...]}."""
-        groups = []
-        if not isinstance(data, dict):
-            return groups
-        for broker_id, entries in data.items():
-            if broker_id == "schema":
-                continue
-            if not isinstance(entries, list):
-                continue
-            for e in entries:
-                if isinstance(e, list) and len(e) >= 1 and e[0] == sym:
-                    groups.append(broker_id)
-                    break
-        return groups[:5]
 
     def _bh_extract(sym: str, bh_data: dict) -> dict | None:
         """Extract broker_holdings per-range detail for a symbol."""
@@ -182,26 +160,6 @@ def build_payload(
                     bhc_out[pd] = {"buy": buys, "sell": sells}
             if bhc_out:
                 entry["broker_holding_changes"] = bhc_out
-
-        # Accumulation/distribution groups
-        accum_groups = _accum_groups(sym, accumulation_today)
-        if accum_groups:
-            entry["accumulation_groups_today"] = accum_groups
-        accum_1w = _accum_groups(sym, accumulation_1_week)
-        if accum_1w:
-            entry["accumulation_groups_1w"] = accum_1w
-        accum_2w = _accum_groups(sym, accumulation_2_week)
-        if accum_2w:
-            entry["accumulation_groups_2w"] = accum_2w
-        dist_groups = _accum_groups(sym, distribution_today)
-        if dist_groups:
-            entry["distribution_groups_today"] = dist_groups
-        dist_1w = _accum_groups(sym, distribution_1_week)
-        if dist_1w:
-            entry["distribution_groups_1w"] = dist_1w
-        dist_2w = _accum_groups(sym, distribution_2_week)
-        if dist_2w:
-            entry["distribution_groups_2w"] = dist_2w
 
         # Broker holdings detail
         bh_detail = _bh_extract(sym, broker_holdings)

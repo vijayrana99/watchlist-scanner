@@ -9,9 +9,6 @@ Each stock entry provides:
 - `broker_holding_changes`: net share changes per broker for `one_day`, `one_week`, `one_month`, `six_month`
   - Each period has `buy[]` and `sell[]` arrays: [broker_id, net_shares]
 - `broker_holdings`: per-broker detail for `week`, `month`, `3_month`, `1_year` ranges — null if unavailable
-  - Each row: [broker_id, buy_qty, buy_avg_price, sell_qty, sell_avg_price, hold_qty, hold_avg_price, gain_pct]
-- `accumulation_groups_today`, `accumulation_groups_1w`, `accumulation_groups_2w`: broker IDs accumulating this stock
-- `distribution_groups_today`, `distribution_groups_1w`, `distribution_groups_2w`: broker IDs distributing this stock
 - `promoter_lock`: lock expiry date, promoter_holding_pct, public_holding_pct, close price — null if unavailable
 - `financial_statements`: key-value of financial line items (revenue, net_profit, total_assets, total_equity, long_term_loans, etc.) — null if unavailable
 - `home_summary.today/weekly/monthly`: market-wide turnover leaders with price and change
@@ -53,7 +50,6 @@ Score each stock on:
         "one_month_net": 180000,
         "six_month_net": 620000,
         "top_buyers": ["broker_id_1", "broker_id_2"],
-        "accumulation_groups_today": ["34", "42"],
         "hold_trend": "increasing|stable|decreasing"
       },
       "price": {"ltp": 353.8, "percent_change": 0.4, "week_return_pct": -3.31, "month_return_pct": -12.32, "three_month_return_pct": -6.89, "one_year_return_pct": 72.21},
@@ -75,7 +71,6 @@ Score each stock on:
         "one_month_net": -95000,
         "six_month_net": -280000,
         "top_sellers": ["broker_id_1", "broker_id_2"],
-        "distribution_groups_today": ["56", "62"],
         "hold_trend": "increasing|stable|decreasing"
       },
       "price": {"ltp": 455, "percent_change": -14.79, "week_return_pct": -3.81, "month_return_pct": -11.86, "three_month_return_pct": -8.08, "one_year_return_pct": 38.35},
