@@ -1097,7 +1097,7 @@ async def main():
         pk = compiled["payload_kwargs"]
 
         # Call AI — single call for buy ranking
-        logger.info("Calling AI for buy ranking...")
+        logger.info("Calling AI for buy/sell ranking...")
         try:
             buy_system_prompt, buy_user_message = prompt_builder.build_payload(
                 analysis_date=today_str,
@@ -1105,6 +1105,13 @@ async def main():
                 nepse_change_pct=pk["nepse_change_pct"],
                 top_volume=pk["top_volume"],
                 home_summary=pk["home_summary"],
+                accumulation_today=pk["accumulation_today"],
+                accumulation_1_week=pk["accumulation_1_week"],
+                accumulation_2_week=pk["accumulation_2_week"],
+                distribution_today=pk["distribution_today"],
+                distribution_1_week=pk["distribution_1_week"],
+                distribution_2_week=pk["distribution_2_week"],
+                broker_holdings=pk["broker_holdings"],
                 sector_by_symbol=pk["sector_by_symbol"],
                 financials_by_symbol=pk["financials_by_symbol"],
                 week_52_high_low=pk["week_52_high_low"],
