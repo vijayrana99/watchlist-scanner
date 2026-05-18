@@ -35,32 +35,44 @@ def build_payload(
         return (week_52_high_low or {}).get(sym)
 
     def _extract_pp(perf_data: dict) -> dict:
-        """Extract returns from price_performance compact {meta: {schema, ...}, ...}."""
+        """Extract returns from price_performance compact {meta: {schema, ...}, data: [val, ...]}."""
         if not isinstance(perf_data, dict):
             return {}
         schema = (perf_data.get("meta") or {}).get("schema", [])
         data = perf_data.get("monthly_trend") or perf_data.get("data", [])
         if not data or not isinstance(data, list) or not schema:
             return {}
-        latest = data[0] if isinstance(data[0], list) else {}
+        # data is a flat array of values matching schema
+        if data and not isinstance(data[0], list):
+            return {schema[i]: data[i] for i in range(min(len(schema), len(data)))}
+        # Legacy list-of-lists format: [[val, val, ...], ...]
+        latest = data[0] if isinstance(data[0], list) else data
         if isinstance(latest, list):
             return {schema[i]: latest[i] for i in range(min(len(schema), len(latest)))}
-        return latest
+        return {}
 
     def _bh_extract(sym: str, bh_data: dict) -> dict | None:
         """Extract broker_holdings per-range detail for a symbol."""
         if not isinstance(bh_data, dict):
             return None
-        ranges = bh_data.get(sym, {})
+        sym_data = bh_data.get(sym, {})
+        if not isinstance(sym_data, dict):
+            return None
+        ranges = sym_data.get("ranges", sym_data)
         if not isinstance(ranges, dict):
             return None
         result = {}
         for rng_key in ("week", "month", "3_month", "1_year"):
             rng_data = ranges.get(rng_key)
-            if isinstance(rng_data, dict):
-                rows = rng_data.get("ranges", rng_data.get(rng_key, []))
+            if not rng_data:
+                continue
+            # Range value may be list [[broker, ...], ...] or dict with nested key
+            if isinstance(rng_data, list):
+                result[rng_key] = rng_data[:10]
+            elif isinstance(rng_data, dict):
+                rows = rng_data.get("ranges") or rng_data.get(rng_key, [])
                 if isinstance(rows, list):
-                    result[rng_key] = rows[:10]  # top 10 brokers per range
+                    result[rng_key] = rows[:10]
         return result if result else None
 
     def _home_summary_readable(hs: dict) -> dict:
