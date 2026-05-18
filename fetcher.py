@@ -210,19 +210,20 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
         if _cf_retries >= 2:
             raise Exception(f"Cloudflare challenge not resolved after {_cf_retries} retries for {path}")
         logger.warning(f"Cloudflare detected during fetch of {path}. Attempting resolution...")
+        from login import apply_stealth, wait_for_cloudflare, _click_turnstile_checkbox
+        # Navigate to safe page to clear CF state before retry
         try:
-            await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
-        except Exception as e:
-            logger.warning(f"Page reload failed for {path}: {e} — sleeping instead")
-            await asyncio.sleep(10)
-        # Re-apply stealth after reload (page reload wipes injected scripts)
-        from login import apply_stealth, wait_for_cloudflare
+            await _BROWSER_PAGE.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=30000)
+        except Exception:
+            try:
+                await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
+            except Exception:
+                await asyncio.sleep(10)
         await apply_stealth(_BROWSER_PAGE)
-        await wait_for_cloudflare(_BROWSER_PAGE, timeout_ms=15000)
-        # Try clicking Turnstile checkbox if present after reload
-        from login import _click_turnstile_checkbox
+        await wait_for_cloudflare(_BROWSER_PAGE, timeout_ms=30000)
         await _click_turnstile_checkbox(_BROWSER_PAGE)
-        # Retry after reload/sleep
+        # Extra delay to avoid looking like a bot
+        await asyncio.sleep(3)
         logger.info(f"Retrying fetch of {path} after Cloudflare resolution...")
         return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
 

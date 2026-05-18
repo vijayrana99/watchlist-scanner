@@ -673,7 +673,7 @@ async def main():
         # --- Per-symbol: fundamentals navigation (browser, sequential) ---
         per_stock_needed = steps_to_run & PER_STOCK_STEPS
         if "fundamentals" in per_stock_needed and fund_symbols:
-            SYMBOLS_PER_CONTEXT = 10
+            SYMBOLS_PER_CONTEXT = 5  # smaller batches to reduce rate-limiting
             logger.debug("Fetching stock fundamentals for watchlist symbols...")
             for batch_start in range(0, len(fund_symbols), SYMBOLS_PER_CONTEXT):
                 batch = fund_symbols[batch_start:batch_start + SYMBOLS_PER_CONTEXT]
@@ -698,7 +698,7 @@ async def main():
 
                 for i, sym in enumerate(batch):
                     if i > 0:
-                        await fetcher.human_delay(1.0, 3.0)
+                        await fetcher.human_delay(3.0, 6.0)  # longer delay to avoid rate-limiting
                     try:
                         await batch_page.goto(
                             config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
