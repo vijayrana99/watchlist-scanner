@@ -1082,192 +1082,36 @@ async def main():
             logger.info(f"[from-compiled] Sending to model: {config.OPENROUTER_MODEL}")
 
         elif not fetch_steps:
-            # Load data from saved files
-            output_manager.compile_broker_picks(date_str, force=args.force)
-            output_manager.compile_gainer_loser(date_str, force=args.force)
-            output_manager.compile_nepse_index(date_str, force=args.force)
-            output_manager.compile_home_summary(date_str, force=args.force)
-            output_manager.compile_dividend_history(date_str, force=args.force)
-            output_manager.compile_promoter_lock(date_str, force=args.force)
-            output_manager.compile_top_accumulation(date_str, force=args.force)
-            # Compile per-symbol files for all available symbols
-            for fname in output_manager.list_available(date_str):
-                if fname.startswith("broker_holding_changes__"):
-                    sym = fname.removeprefix("broker_holding_changes__").removesuffix(".json")
-                    output_manager.compile_broker_holding_changes(date_str, sym, force=args.force)
-                elif fname.startswith("price_summary__"):
-                    sym = fname.removeprefix("price_summary__").removesuffix(".json")
-                    output_manager.compile_price_summary(date_str, sym, force=args.force)
-                elif fname.startswith("price_performance__"):
-                    sym = fname.removeprefix("price_performance__").removesuffix(".json")
-                    output_manager.compile_price_performance(date_str, sym, force=args.force)
-                elif fname.startswith("stock_financials__"):
-                    sym = fname.removeprefix("stock_financials__").removesuffix(".json")
-                    output_manager.compile_stock_financials(date_str, sym, force=args.force)
-                elif fname.startswith("sector_growth__"):
-                    sector = fname.removeprefix("sector_growth__").removesuffix(".json")
-                    output_manager.compile_sector_growth(date_str, sector, force=args.force)
-                elif fname.startswith("broker_holdings__"):
-                    sym = fname.removeprefix("broker_holdings__").split("__")[0]
-                    output_manager.compile_broker_holdings(date_str, sym, force=args.force)
+            # Compile from existing intermediates — AI reads compiled.json
             consolidator.consolidate_all(date_str)
-            raw_data = _load_raw_data_from_files(date_str)
-            top_volume_symbols, top_gainer_symbols, top_loser_symbols = _build_helper_sets(raw_data)
-            market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)
+            logger.info("[steps-ai] Compile complete, proceeding to AI...")
 
-            accum_today = raw_data["top_accumulation"].get("today", {})
-            accum_1w = raw_data["top_accumulation"].get("1_week", {})
-            accum_2w = raw_data["top_accumulation"].get("2_week", {})
-            dist_today = raw_data["top_distribution"].get("today", {})
-            dist_1w = raw_data["top_distribution"].get("1_week", {})
-            dist_2w = raw_data["top_distribution"].get("2_week", {})
-
-            # --- Scoring REMOVED — using top turnover stocks instead ---
-            # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-            # supply_events_by_symbol = _build_supply_events(
-            #     raw_data.get("dividend_history", []),
-            #     raw_data.get("promoter_lock", []),
-            #     date_str,
-            # )
-            # upper_circuits = set()
-            # for item in (raw_data.get("top_gainers") or []):
-            #     sym = None; pct = 0
-            #     if isinstance(item, dict):
-            #         sym = item.get("symbol", "")
-            #         pct = (item.get("todayprice") or {}).get("percent_change", 0)
-            #     elif isinstance(item, list) and len(item) >= 5:
-            #         sym = str(item[0]) if item[0] else ""
-            #         pct = item[4]
-            #     try:
-            #         if sym and float(pct) >= 9.9:
-            #             upper_circuits.add(sym)
-            #     except (ValueError, TypeError):
-            #         pass
-            #
-            # init_buy = scorer.score_buy_candidates(
-            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-            # )
-            # init_sell = scorer.score_sell_candidates(
-            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            #     market_summary=market_summary_by_symbol, history={},
-            #     supply_events=supply_events_by_symbol,
-            # )
-            # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
-            #
-            # history_by_symbol = history.compute_signal_history(
-            #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-            # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-            #
-            # logger.debug("Final scoring with history...")
-            # buy_scores = scorer.score_buy_candidates(
-            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            #     history=history_by_symbol, supply_events=supply_events_by_symbol,
-            #     upper_circuits=upper_circuits,
-            # )
-            # sell_scores = scorer.score_sell_candidates(
-            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            #     market_summary=market_summary_by_symbol, history=history_by_symbol,
-            #     supply_events=supply_events_by_symbol,
-            # )
-            # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
-
-            # Build buy candidates from top turnover (scorer bypass)
-            buy_candidates = [scorer.StockScore(symbol=sym) for sym in top_volume_symbols]
-            sell_candidates = []
-            caution_symbols = []
-            broker_flips = []
-
-            watchlist_symbols = set(top_volume_symbols)
-
-            # Load per-symbol data from files
-            for sym in watchlist_symbols:
-                fd = output_manager.load_json(date_str, f"stock_fundamentals__{sym}.json") or {}
-                idata = output_manager.load_json(date_str, f"tearsheet_inertia__{sym}.json") or {}
-
-                if fd or idata:
-                    fin = {}
-                    # HTML stats fields
-                    for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
-                              "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
-                              "all_time_high", "all_time_low"):
-                        v = fd.get(k)
-                        if v is not None:
-                            fin[k] = v
-                    # Financial fields — Inertia preferred, HTML fallback
-                    for k in ("eps", "pe", "book_value", "roe", "market_cap"):
-                        v = idata.get(k) or fd.get(k)
-                        if v is not None:
-                            fin[k] = v
-                    # Inertia-only extras
-                    for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
-                        v = idata.get(k)
-                        if v is not None:
-                            fin[k] = v
-                    financials_by_symbol[sym] = fin
-
-                    if fd.get("week_52_high") is not None:
-                        ltp_v = fd.get("last_traded_price")
-                        dist_pct = None
-                        if ltp_v and fd["week_52_high"]:
-                            try:
-                                dist_pct = round((float(fd["week_52_high"]) - float(ltp_v)) / float(fd["week_52_high"]) * 100, 2)
-                            except (ValueError, ZeroDivisionError, TypeError):
-                                pass
-                        week_52_high_low[sym] = {"high": fd["week_52_high"], "low": fd.get("week_52_low"), "dist_high_pct": dist_pct}
-
-                    sector = fd.get("sector") or idata.get("sector")
-                    if sector:
-                        sector_by_symbol[sym] = sector
-
-                pp = output_manager.load_json(date_str, f"price_performance__{sym}.json") or {}
-                if pp:
-                    mt = pp.get("monthly_trend", [])
-                    if mt and isinstance(mt, list):
-                        latest = mt[0]
-                        price_performance_by_symbol[sym] = {
-                            "today_return": latest.get("today_return"),
-                            "one_week_return": latest.get("one_week_return"),
-                            "one_month_return": latest.get("one_month_return"),
-                            "three_month_return": latest.get("three_month_return"),
-                            "six_month_return": latest.get("six_month_return"),
-                            "one_year_return": latest.get("one_year_return"),
-                        }
-
-                fs = output_manager.load_json(date_str, f"stock_financials__{sym}.json")
-                if fs:
-                    financial_statements_by_symbol[sym] = fs
-
-        # Build prompt
+        # Build prompt — always from compiled.json for consistent compact format
         today_str = date_str
-        logger.debug("Building AI prompts...")
+        logger.debug("Building AI prompt from compiled.json...")
 
         # Save compiled.json
         compiled = compiler.compile(date_str)
         output_manager.save_json(compiled, date_str, "compiled.json", force=True)
+
+        pk = compiled["payload_kwargs"]
 
         # Call AI — single call for buy ranking
         logger.info("Calling AI for buy ranking...")
         try:
             buy_system_prompt, buy_user_message = prompt_builder.build_payload(
                 analysis_date=today_str,
-                nepse_index=raw_data.get("nepse_index"),
-                nepse_change_pct=raw_data.get("nepse_change_pct"),
-                top_volume=raw_data.get("top_volume", {}),
-                home_summary=raw_data.get("home_summary", {}),
-                sector_by_symbol=sector_by_symbol,
-                financials_by_symbol=financials_by_symbol,
-                week_52_high_low=week_52_high_low,
-                price_performance=price_performance_by_symbol,
-                broker_holding_changes=raw_data.get("broker_holding_changes"),
-                promoter_lock=raw_data.get("promoter_lock"),
-                financial_statements=financial_statements_by_symbol,
+                nepse_index=pk["nepse_index"],
+                nepse_change_pct=pk["nepse_change_pct"],
+                top_volume=pk["top_volume"],
+                home_summary=pk["home_summary"],
+                sector_by_symbol=pk["sector_by_symbol"],
+                financials_by_symbol=pk["financials_by_symbol"],
+                week_52_high_low=pk["week_52_high_low"],
+                price_performance=pk["price_performance"],
+                broker_holding_changes=pk.get("broker_holding_changes", {}),
+                promoter_lock=pk["promoter_lock"],
+                financial_statements=pk["financial_statements"],
             )
             watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
 
@@ -1280,16 +1124,16 @@ async def main():
 
         output.print_watchlist(
             watchlist_data,
-            nepse_index=raw_data.get("nepse_index"),
-            nepse_change_pct=raw_data.get("nepse_change_pct"),
+            nepse_index=pk["nepse_index"],
+            nepse_change_pct=pk["nepse_change_pct"],
         )
 
         session_data = {
             "metadata": {
                 "date": today_str,
                 "time": datetime.now().strftime("%H:%M:%S"),
-                "nepse_index": raw_data.get("nepse_index"),
-                "nepse_change_pct": raw_data.get("nepse_change_pct"),
+                "nepse_index": pk["nepse_index"],
+                "nepse_change_pct": pk["nepse_change_pct"],
             },
             "output": watchlist_data,
         }
