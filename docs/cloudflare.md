@@ -15,9 +15,11 @@ NepseAlpha uses Cloudflare Turnstile to block automated requests. Two different 
 | Page navigation hits CF | Copy auth cookies to context, navigate to safe page, wait | `run_analysis.py` fundamentals loop |
 | AJAX calls hit CF (MOST COMMON) | Use `APIRequestContext` instead of browser page | `fetcher.py:_get()` fallback |
 
-## Technique 1: APIRequestContext (Bypasses CF Entirely)
+## Technique 1: APIRequestContext (Bypasses CF for most endpoints)
 
 **The fix:** Playwright's `BrowserContext.request` creates an `APIRequestContext` that shares the browser's cookies but makes HTTP requests directly — no browser page, no Turnstile.
+
+**NOTE:** Some endpoints (like `/ajax/signals`) may return 403 without proper browser referer headers. Test first with a single symbol before deploying broadly.
 
 ```python
 # In run_analysis.py, after authentication:
@@ -59,14 +61,42 @@ auth_cookies = await authenticated_context.cookies()
 await ctx.add_cookies(auth_cookies)
 ```
 
-## Technique 3: Page Navigation CF Recovery
+## Technique 3: Page Navigation CF Recovery (with safe-page retry)
 
-If a `page.goto()` hits CF:
-1. Navigate to `BASE_API_URL` (safe page) — `page.goto(config.BASE_API_URL)`
-2. `await login.wait_for_cloudflare(page, timeout_ms=30000)`
-3. `await login._click_turnstile_checkbox(page)`
-4. `await asyncio.sleep(3)` — human delay
-5. Retry navigation
+If a `page.goto()` hits CF, navigate to safe page to clear state, then retry:**
+
+```python
+# First attempt
+await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+await login.wait_for_cloudflare(page, timeout_ms=15000)
+
+if not await login.verify_page_loaded(page, expected_path_fragment="..."):
+    # Retry after clearing CF state
+    await page.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=15000)
+    await login.wait_for_cloudflare(page, timeout_ms=30000)
+    await asyncio.sleep(3)
+    await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+    await login.wait_for_cloudflare(page, timeout_ms=15000)
+```
+## Technique 4: Simplicity — Single Page, No Batch Contexts
+
+When batch contexts cause more problems (cookie copy, CF, auth expiry), use the main authenticated page directly with longer delays:
+
+```python
+# NO batch contexts. Single page loop with retry on CF:
+for sym in symbols:
+    await fetcher.human_delay(3.0, 6.0)
+    await page.goto(f"/tearsheet/{sym}")
+    await login.wait_for_cloudflare(page)
+    if not login.verify_page_loaded(page):
+        # Navigate to safe page, retry
+        await page.goto(BASE_URL)
+        await login.wait_for_cloudflare(page, timeout_ms=30000)
+        await asyncio.sleep(3)
+        await page.goto(f"/tearsheet/{sym}")
+        await login.wait_for_cloudflare(page)
+    await fetch_stock_fundamentals(sym)
+```
 
 ## Rate Limiting Prevention
 

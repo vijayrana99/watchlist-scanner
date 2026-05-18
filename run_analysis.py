@@ -172,7 +172,7 @@ async def _create_authenticated_request_context():
                 cookie_fsk = fetcher._load_fsk_from_cookies()
                 if cookie_fsk:
                     config.FSK = cookie_fsk
-                return playwright, browser, context, page
+                return playwright, browser, page
             if attempt == 1 and config.SESSION_FILE.exists():
                 logger.warning("Restored session cannot access SastoShare API. Forcing fresh login.")
                 config.SESSION_FILE.unlink(missing_ok=True)
@@ -506,11 +506,8 @@ async def main():
     # ══════════════════════════════════════════════════════════════════════════
 
     if fetch_steps:
-        playwright, browser, context, page = await _create_authenticated_request_context()
+        playwright, browser, page = await _create_authenticated_request_context()
         fetcher.set_browser_page(page)
-        # Create API request context (shares cookies, bypasses Cloudflare for AJAX calls)
-        request_ctx = context.request
-        fetcher.set_request_context(request_ctx)
 
         # --- Tier 1: Global independent APIs (concurrent via httpx) ---
         tier1_steps = steps_to_run & GLOBAL_STEPS
@@ -676,53 +673,37 @@ async def main():
         # --- Per-symbol: fundamentals navigation (browser, sequential) ---
         per_stock_needed = steps_to_run & PER_STOCK_STEPS
         if "fundamentals" in per_stock_needed and fund_symbols:
-            SYMBOLS_PER_CONTEXT = 5  # smaller batches to reduce rate-limiting
             logger.debug("Fetching stock fundamentals for watchlist symbols...")
-            for batch_start in range(0, len(fund_symbols), SYMBOLS_PER_CONTEXT):
-                batch = fund_symbols[batch_start:batch_start + SYMBOLS_PER_CONTEXT]
-                # Fresh context per batch — copy auth cookies to avoid login/Cloudflare
+            for i, sym in enumerate(fund_symbols):
+                if i > 0:
+                    await fetcher.human_delay(3.0, 6.0)  # delay to avoid rate-limiting
                 try:
-                    ctx = await browser.new_context(**config.CONTEXT_OPTIONS)
-                    auth_cookies = await context.cookies()
-                    await ctx.add_cookies(auth_cookies)
-                except Exception as e:
-                    logger.warning(f"Failed to create fresh context for batch {batch_start}: {e} — skipping batch")
-                    continue
-                try:
-                    batch_page = await ctx.new_page()
-                    await login.apply_stealth(batch_page)
-                    batch_page.set_default_timeout(60000)
-                    batch_page.set_default_navigation_timeout(60000)
-                    fetcher.set_browser_page(batch_page)
-                except Exception as e:
-                    logger.warning(f"Failed to create page for batch {batch_start}: {e}")
-                    await ctx.close()
-                    continue
-
-                for i, sym in enumerate(batch):
-                    if i > 0:
-                        await fetcher.human_delay(3.0, 6.0)  # longer delay to avoid rate-limiting
-                    try:
-                        await batch_page.goto(
+                    await page.goto(
+                        config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
+                        wait_until="domcontentloaded", timeout=30000)
+                    await login.wait_for_cloudflare(page, timeout_ms=15000)
+                    await asyncio.sleep(1)
+                    if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
+                        # Navigate to safe page to clear CF state, then retry
+                        await page.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=15000)
+                        await login.wait_for_cloudflare(page, timeout_ms=30000)
+                        await asyncio.sleep(3)
+                        await page.goto(
                             config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
                             wait_until="domcontentloaded", timeout=30000)
-                        await login.wait_for_cloudflare(batch_page, timeout_ms=15000)
-                        await asyncio.sleep(1)
-                        if not await login.verify_page_loaded(batch_page, expected_path_fragment=f"/tearsheet/{sym}"):
+                        await login.wait_for_cloudflare(page, timeout_ms=15000)
+                        if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
                             logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
                             continue
-                        await fetcher.human_delay(1.0, 2.5)
-                        # Use request context for AJAX calls (bypasses Cloudflare)
-                        saved_page = fetcher._clear_browser_page()
-                        fund_data = await fetcher.fetch_stock_fundamentals(sym)
-                        fetcher._restore_browser_page(saved_page)
-                        output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
+                    await fetcher.human_delay(1.0, 2.5)
+                    fund_data = await fetcher.fetch_stock_fundamentals(sym)
+                    output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
 
-                        # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
-                        inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
-                        output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
+                    # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
+                    inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
+                    output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
 
-                        if fund_data or inertia_data:
+                    if fund_data or inertia_data:
                             fd = fund_data or {}
                             idata = inertia_data or {}
                             fin = {}
@@ -754,19 +735,13 @@ async def main():
                             sector = fd.get("sector") or idata.get("sector")
                             if sector:
                                 sector_by_symbol[sym] = sector
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
-                        # Abort any pending navigation to prevent cascading failures
-                        try:
-                            await batch_page.evaluate("() => window.stop()")
-                        except Exception:
-                            pass
-
-                # Close batch context — prevents EPIPE propagation across batches
-                await ctx.close()
-
-            # Restore main page reference for subsequent browser sections
-            fetcher.set_browser_page(page)
+                except Exception as e:
+                    logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
+                    # Abort any pending navigation to prevent cascading failures
+                    try:
+                        await page.evaluate("() => window.stop()")
+                    except Exception:
+                        pass
 
             # --- Per-symbol: broker holdings navigation (browser, sequential) ---
         if "broker-holdings" in per_stock_needed and holding_symbols:
