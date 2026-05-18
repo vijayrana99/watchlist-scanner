@@ -508,6 +508,9 @@ async def main():
     if fetch_steps:
         playwright, browser, context, page = await _create_authenticated_request_context()
         fetcher.set_browser_page(page)
+        # Create API request context (shares cookies, bypasses Cloudflare for AJAX calls)
+        request_ctx = context.request
+        fetcher.set_request_context(request_ctx)
 
         # --- Tier 1: Global independent APIs (concurrent via httpx) ---
         tier1_steps = steps_to_run & GLOBAL_STEPS
@@ -709,7 +712,10 @@ async def main():
                             logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
                             continue
                         await fetcher.human_delay(1.0, 2.5)
+                        # Use request context for AJAX calls (bypasses Cloudflare)
+                        saved_page = fetcher._clear_browser_page()
                         fund_data = await fetcher.fetch_stock_fundamentals(sym)
+                        fetcher._restore_browser_page(saved_page)
                         output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
 
                         # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
