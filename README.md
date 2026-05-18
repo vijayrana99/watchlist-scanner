@@ -30,7 +30,7 @@ cp .env.example .env   # edit with your credentials
 | `NEPSE_EMAIL` | nepsealpha.com login | *(required)* |
 | `NEPSE_PASSWORD` | nepsealpha.com password | *(required)* |
 | `OPENROUTER_API_KEY` | OpenRouter API key | *(required)* |
-| `OPENROUTER_MODEL` | AI model | `minimax/minimax-m2.5:free` |
+| `OPENROUTER_MODEL` | AI model | `openai/gpt-oss-120b` |
 | `OPENROUTER_MAX_TOKENS` | Max AI response tokens | `8000` |
 | `HEADLESS` | Headless browser mode | `true` |
 | `PRE_FILTER_TOP_N` | Scorer pre-filter candidates (inactive) | `30` |

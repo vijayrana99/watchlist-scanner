@@ -917,169 +917,7 @@ async def main():
                 logger.error("compiled.json not found. Run without --from-compiled first to generate it.")
                 sys.exit(1)
             pk = compiled["payload_kwargs"]
-
-            # Extract all fields prompt_builder needs
-            nepse_index_val = pk["nepse_index"]
-            nepse_change_pct_val = pk["nepse_change_pct"]
-            accum_today = pk["accumulation_today"]
-            accum_1w = pk["accumulation_1_week"]
-            accum_2w = pk["accumulation_2_week"]
-            dist_today = pk["distribution_today"]
-            dist_1w = pk["distribution_1_week"]
-            dist_2w = pk["distribution_2_week"]
-            top_gainers = pk.get("top_gainers") or []
-            top_losers = pk.get("top_losers") or []
-            top_volume = pk["top_volume"]
-            home_summary = pk["home_summary"]
-            dividend_history = pk["dividend_history"]
-            promoter_lock = pk["promoter_lock"]
-            broker_holdings = pk["broker_holdings"]
-            broker_holding_changes = pk["broker_holding_changes"]
-            price_performance_by_symbol = pk["price_performance"]
-            financial_statements_by_symbol = {}
-            financials_by_symbol = pk["financials_by_symbol"]
-            week_52_high_low = pk["week_52_high_low"]
-            sector_by_symbol = pk["sector_by_symbol"]
-            buy_candidates = []
-            sell_candidates = []
-            caution_symbols = []
-
-            # Rebuild raw_data-like dict for prompt_builder compatibility
-            raw_data = {
-                "nepse_index": nepse_index_val,
-                "nepse_change_pct": nepse_change_pct_val,
-                "top_accumulation": {"today": accum_today, "1_week": accum_1w, "2_week": accum_2w},
-                "top_distribution": {"today": dist_today, "1_week": dist_1w, "2_week": dist_2w},
-                "top_gainers": top_gainers, "top_losers": top_losers,
-                "top_volume": top_volume, "home_summary": home_summary,
-                "dividend_history": dividend_history, "promoter_lock": promoter_lock,
-                "broker_picks": {}, "broker_holdings": broker_holdings,
-                "broker_holding_changes": broker_holding_changes, "market_summary": None,
-            }
-
-            logger.info(f"[from-compiled] NEPSE: {nepse_index_val} ({nepse_change_pct_val}%)")
-            market_summary_by_symbol = {}
-            history_by_symbol = {}
-            supply_events_by_symbol = _build_supply_events(
-                dividend_history,  # may be compact or dict — helper handles both
-                promoter_lock,     # may be compact or dict — helper handles both
-                date_str,
-            )
-
-            # Convert compact dividend_history [symbol, fy, bonus, cash, total, ...] → dicts
-            _div_schema = ["symbol", "fiscal_year", "bonus", "cash", "total",
-                           "payout_ratio", "yoy_growth", "calc_date"]
-            dividend_history = [
-                {_div_schema[i]: v for i, v in enumerate(row) if i < len(_div_schema)}
-                for row in (dividend_history if isinstance(dividend_history, list) else [])
-                if isinstance(row, list) and row
-            ]
-            raw_data["dividend_history"] = dividend_history
-
-            # Convert compact [symbol, qty, percent] arrays → dicts scorer expects
-            def _compact_to_dict(data: dict) -> dict:
-                result = {}
-                for broker_id, entries in data.items():
-                    if broker_id == "schema":
-                        continue
-                    if not isinstance(entries, list):
-                        continue
-                    result[broker_id] = []
-                    for entry in entries:
-                        if not isinstance(entry, list) or len(entry) < 3:
-                            continue
-                        result[broker_id].append({
-                            "broker": entry[0],
-                            "qty": entry[1],
-                            "percent": entry[2],
-                        })
-                return result
-
-            accum_today = _compact_to_dict(accum_today)
-            accum_1w = _compact_to_dict(accum_1w)
-            accum_2w = _compact_to_dict(accum_2w)
-            dist_today = _compact_to_dict(dist_today)
-            dist_1w = _compact_to_dict(dist_1w)
-            dist_2w = _compact_to_dict(dist_2w)
-
-            raw_data["top_accumulation"] = {"today": accum_today, "1_week": accum_1w, "2_week": accum_2w}
-            raw_data["top_distribution"] = {"today": dist_today, "1_week": dist_1w, "2_week": dist_2w}
-
-            # Build helper sets for scoring
-            # top_volume may be compact {schema, _note, data} or legacy [{symbol, ltp, ...}]
-            if isinstance(top_volume, dict):
-                # compact format: data is [[symbol, ltp, pct_chg, turnover], ...]
-                tv_data = top_volume.get("data", [])
-                top_volume_symbols = {row[0] for row in tv_data if isinstance(row, list) and row}
-            elif isinstance(top_volume, list):
-                top_volume_symbols = {item["symbol"] for item in top_volume if isinstance(item, dict) and item.get("symbol")}
-            else:
-                top_volume_symbols = set()
-            top_gainer_symbols = {item[0] for item in top_gainers if isinstance(item, list) and item}
-            top_loser_symbols = {item[0] for item in top_losers if isinstance(item, list) and item}
-            upper_circuits = set()
-            for item in (top_gainers or []):
-                if isinstance(item, list) and len(item) >= 5:
-                    try:
-                        if float(item[4] or 0) >= 9.9:
-                            upper_circuits.add(str(item[0]))
-                    except (ValueError, TypeError):
-                        pass
-
-            # --- Scoring REMOVED — using top turnover stocks instead ---
-            # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-            # init_buy = scorer.score_buy_candidates(
-            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-            # )
-            # init_sell = scorer.score_sell_candidates(
-            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            #     market_summary=market_summary_by_symbol, history={},
-            #     supply_events=supply_events_by_symbol,
-            # )
-            # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
-            #
-            # history_by_symbol = history.compute_signal_history(
-            #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-            # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-            #
-            # buy_scores = scorer.score_buy_candidates(
-            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-            #     history=history_by_symbol, supply_events=supply_events_by_symbol,
-            #     upper_circuits=upper_circuits,
-            # )
-            # sell_scores = scorer.score_sell_candidates(
-            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-            #     market_summary=market_summary_by_symbol, history=history_by_symbol,
-            #     supply_events=supply_events_by_symbol,
-            # )
-            # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
-
-            # Build buy candidates from top turnover (scorer bypass)
-            buy_candidates = [scorer.StockScore(symbol=sym) for sym in top_volume_symbols]
-            sell_candidates = []
-            caution_symbols = []
-            broker_flips = []
-
-            logger.info(f"[from-compiled] Caution symbols ({len(caution_symbols)}): {sorted(caution_symbols)}")
-            if caution_symbols:
-                logger.warning(
-                    "[from-compiled] Caution list may differ from full pipeline run "
-                    "due to compact-to-dict conversion differences (Gap #10). "
-                    "If stocks like BARUN/NICA/ULHC appear as buy candidates here "
-                    "but were flagged as caution on --force, the root cause is "
-                    "array-to-dict conversion in _load_compiled_accum_dist() "
-                    "losing broker-symbol associations. Compare against --force output "
-                    "before trusting --from-compiled caution lists."
-                )
-
-            logger.info(f"[from-compiled] Sending to model: {config.OPENROUTER_MODEL}")
+            logger.info(f"[from-compiled] NEPSE: {pk['nepse_index']} ({pk['nepse_change_pct']}%)")
 
         elif not fetch_steps:
             # Compile from existing intermediates — AI reads compiled.json
@@ -1090,11 +928,10 @@ async def main():
         today_str = date_str
         logger.debug("Building AI prompt from compiled.json...")
 
-        # Save compiled.json
-        compiled = compiler.compile(date_str)
-        output_manager.save_json(compiled, date_str, "compiled.json", force=True)
-
-        pk = compiled["payload_kwargs"]
+        if not args.from_compiled:
+            compiled = compiler.compile(date_str)
+            output_manager.save_json(compiled, date_str, "compiled.json", force=True)
+            pk = compiled["payload_kwargs"]
 
         # Call AI — single call for buy ranking
         logger.info("Calling AI for buy/sell ranking...")
