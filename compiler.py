@@ -337,12 +337,6 @@ def compile(date_str: str) -> dict:
         "analysis_date":            date_str,
         "nepse_index":              nepse_index,
         "nepse_change_pct":         nepse_chg,
-        "accumulation_today":       accum.get("today", {}),
-        "accumulation_1_week":      accum.get("1_week", {}),
-        "accumulation_2_week":      accum.get("2_week", {}),
-        "distribution_today":        dist.get("today", {}),
-        "distribution_1_week":       dist.get("1_week", {}),
-        "distribution_2_week":       dist.get("2_week", {}),
         # "top_gainers":              top_gainers,  # removed — turnover-based priority
         # "top_losers":               top_losers,   # removed
         "top_volume":               top_volume,
