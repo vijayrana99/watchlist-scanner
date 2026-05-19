@@ -36,7 +36,7 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
         api_key=config.OPENROUTER_API_KEY,
         base_url=config.OPENROUTER_BASE_URL,
     )
-    max_retries = 3
+    max_retries = 2
 
     for attempt in range(1, max_retries + 1):
         try:
