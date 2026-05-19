@@ -92,8 +92,8 @@ def score_buy_candidates(
         accum_1w:           Raw accumulation API response for 1 week
         accum_2w:           Raw accumulation API response for 2 weeks
         dist_today:         Raw distribution API response for today
-        top_volume_symbols: Set of stock symbols in top 20 by volume (empty if unavailable)
-        top_gainer_symbols: Set of stock symbols in top 20 gainers (empty if unavailable)
+        top_volume_symbols: Set of stock symbols in top N by volume (empty if unavailable)
+        top_gainer_symbols: Set of stock symbols in top N gainers (empty if unavailable)
         market_summary:     Dict of symbol -> {net_positive: bool} (empty if unavailable)
         history:            Dict of symbol -> {in_previous_session, sessions_in_last_5}
         supply_events:      Dict of symbol -> {within_15d: bool} (empty if unavailable)

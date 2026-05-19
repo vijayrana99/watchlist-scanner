@@ -556,12 +556,12 @@ async def fetch_market_summary() -> Any:
 
 
 async def fetch_top_gainers() -> Any:
-    """Fetches top 20 gainers for today."""
+    """Fetches top gainers for today."""
     return await fetch_looser_gainer("gainer")
 
 
 async def fetch_top_losers() -> Any:
-    """Fetches top 20 losers for today."""
+    """Fetches top losers for today."""
     return await fetch_looser_gainer("looser")
 
 

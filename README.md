@@ -2,16 +2,14 @@
 
 Stock market analysis system that scrapes broker flow data from [nepsealpha.com](https://nepsealpha.com) and uses AI to rank top turnover stocks by buy opportunity for the Nepal Stock Exchange (NEPSE).
 
-## Getting Started
-
-### 1. Prerequisites
+## Prerequisites
 
 - Python 3.10+
 - [Playwright](https://playwright.dev/) (Chromium)
 - A [nepsealpha.com](https://nepsealpha.com) account
 - An [OpenRouter](https://openrouter.ai) API key
 
-### 2. Setup
+## Setup
 
 ```bash
 git clone <repo-url> watchlist-scanner
@@ -23,138 +21,372 @@ playwright install chromium
 cp .env.example .env   # edit with your credentials
 ```
 
-### 3. Environment Variables
+## Environment Variables
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `NEPSE_EMAIL` | nepsealpha.com login | *(required)* |
-| `NEPSE_PASSWORD` | nepsealpha.com password | *(required)* |
-| `OPENROUTER_API_KEY` | OpenRouter API key | *(required)* |
-| `OPENROUTER_MODEL` | AI model | `openai/gpt-oss-120b` |
-| `OPENROUTER_MAX_TOKENS` | Max AI response tokens | `8000` |
-| `HEADLESS` | Headless browser mode | `true` |
-| `PRE_FILTER_TOP_N` | Scorer pre-filter candidates (inactive) | `30` |
-| `WATCHLIST_SIZE` | Fallback watchlist size | `20` |
-| `BROKER_HOLDINGS_MAX_SYMBOLS` | Broker holdings symbols | `20` |
-| `CONCURRENCY_LIMIT` | Max concurrent API calls | `3` |
+All configuration lives in `.env` (never committed). Required variables must be set or the program exits with an error.
 
-### 4. CLI Commands
+### Required
 
-```bash
-# Full pipeline (auth → fetch → compile → AI → output)
-python run_analysis.py --force
+| Variable | Description |
+|----------|-------------|
+| `NEPSE_EMAIL` | nepsealpha.com login email |
+| `NEPSE_PASSWORD` | nepsealpha.com password |
+| `SASTOSHARE_FSK` | SastoShare FSK token (found in browser DevTools after logging in to nepsealpha.com) |
+| `OPENROUTER_API_KEY` | OpenRouter API key |
 
-# Compile only (no API calls, no AI)
-python run_analysis.py --steps compile --date 2026-05-17
+### Optional
 
-# AI analysis only (uses existing compiled.json)
-python run_analysis.py --steps ai --from-compiled --date 2026-05-17
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OPENROUTER_MODEL` | `openai/gpt-oss-120b` | AI model identifier (any OpenRouter model) |
+| `OPENROUTER_MAX_TOKENS` | `8000` | Max AI response tokens |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
+| `HEADLESS` | `true` | Run browser in headless mode (`true` / `false`) |
+| `VIEWPORT_WIDTH` | `1600` | Browser viewport width in pixels |
+| `VIEWPORT_HEIGHT` | `900` | Browser viewport height in pixels |
+| `PRE_FILTER_TOP_N` | `50` | Top-N candidates for scoring (currently inactive) |
+| `WATCHLIST_SIZE` | `10` | Fallback watchlist size |
+| `BROKER_HOLDINGS_MAX_SYMBOLS` | `10` | Max symbols for broker holdings fetch |
+| `CONCURRENCY_LIMIT` | `3` | Max concurrent API calls |
 
-# Single fetch step
-python run_analysis.py --steps top-accumulation
 
-# Per-stock steps for specific symbols
-python run_analysis.py --steps fundamentals broker-holdings broker-holding-changes --symbols NICA API
+## CLI Reference
+
+### Entry Point
+
+All analysis runs through a single entry point:
+
+```
+python run_analysis.py [OPTIONS]
 ```
 
-### 5. Step Names
+### Arguments
 
-| Category | Steps |
-|----------|-------|
-| Global | `top-accumulation`, `broker-picks`, `looser-gainer`, `nepse-index`, `home-summary`, `promoter-lock`, `sector-growth` |
-| Per-stock | `broker-holdings`, `broker-holding-changes`, `fundamentals`, `price-summary`, `price-performance`, `stock-financials`, `financials-menu` |
-| Other | `compile`, `ai` |
+#### `--steps STEP [STEP ...]`
 
-### 6. What Each Step Does
+Specify which pipeline steps to run. Omit to run all steps (global fetch → per-stock fetch → compile → AI → output).
 
-**Global (Tier 1)**
+**Type:** one or more step names (space-separated)
+**Default:** all steps
 
-| Step | Endpoint | What it fetches |
-|------|----------|-----------------|
-| `top-accumulation` | `/floorsheet/top-accumulation` | Top broker buy/sell flows (today, 1w, 2w) |
-| `broker-picks` | `/floorsheet/broker-picks` | Per-broker top picks across 5 time ranges |
-| `looser-gainer` | `/home-summary/looser-gainer` | Top 20 daily gainers and losers |
-| `nepse-index` | `/home-summary/prices` | NEPSE index value and change |
-| `home-summary` | `/home-summary/weekly-monthly-gain` | Weekly/monthly movers and turnover |
-| `promoter-lock` | `/ajax/promoter_lock` | Promoter lock-in expiry data |
-| `sector-growth` | `/tearsheet/filter/growth` | 3Y/5Y CAGR for 11 sectors |
+**Valid step names:**
 
-**Per-stock (auto-selects top 20 turnover stocks)**
+| Step | Category | Description |
+|------|----------|-------------|
+| `top-accumulation` | global | Top broker accumulation & distribution (today, 1w, 2w) |
+| `broker-picks` | global | Per-broker top buy/sell picks (10 brokers x 5 time ranges) |
+| `looser-gainer` | global | Top daily gainers and losers |
+| `nepse-index` | global | NEPSE composite index value and change |
+| `home-summary` | global | Weekly/monthly gainers, losers, and turnover |
+| `promoter-lock` | global | Promoter lock-in expiry data |
+| `sector-growth` | global | 3Y/5Y CAGR for 11 NEPSE sectors |
+| `broker-holdings` | per-stock | Broker-level holdings (today, week, month, 3m, 1y) |
+| `broker-holding-changes` | per-stock | Net broker position changes (1D, 1W, 1M, 6M) |
+| `fundamentals` | per-stock | Statistical performance (alpha, beta, sharpe) + tearsheet (EPS, PE, BV, ROE) |
+| `price-summary` | per-stock | 30-day price/volume history |
+| `price-performance` | per-stock | 1D through 5Y returns |
+| `stock-financials` | per-stock | Financial statement line items (last fiscal year) |
+| `financials-menu` | per-stock | Available fiscal years per stock |
+| `compile` | meta | Consolidate existing compacts into compiled.json (no API calls, no AI) |
+| `ai` | meta | Run AI analysis on compiled.json |
 
-| Step | Endpoint | What it fetches |
-|------|----------|-----------------|
-| `fundamentals` | `/ajax/signals/{SYM}` + `/tearsheet/{SYM}` | Alpha, beta, sharpe, 52w high/low, EPS, PE, BV, ROE, market cap |
-| `broker-holdings` | `/swing-traders/floor-sheet` | Broker-level holdings (5 time ranges) |
-| `broker-holding-changes` | `/dealers/filter/cumulative` | Net broker position changes (1D, 1W, 1M, 6M) |
-| `price-summary` | `/tearsheet/filter/price-summary` | 30-day price/volume history |
-| `price-performance` | `/tearsheet/filter/price-performance` | 1D through 1Y returns |
-| `stock-financials` | `/tearsheet/filter/financials` | Financial statement line items (last year only) |
-| `financials-menu` | `/ajax/financials-menu` | Available fiscal years |
+**Examples:**
 
-## Output
+```bash
+# Run the entire pipeline (all steps)
+python run_analysis.py
+
+# Run a single step
+python run_analysis.py --steps top-accumulation
+
+# Run multiple steps
+python run_analysis.py --steps top-accumulation broker-picks looser-gainer
+
+# Run per-stock steps only
+python run_analysis.py --steps fundamentals price-summary stock-financials
+
+# Run AI analysis only (uses existing compiled.json for today)
+python run_analysis.py --steps ai
+
+# Run compile only (no API calls, no AI)
+python run_analysis.py --steps compile
+
+# Run compile + AI together
+python run_analysis.py --steps compile ai
+```
+
+---
+
+#### `--symbols SYMBOL [SYMBOL ...]`
+
+Override the auto-selected top turnover stocks for per-stock steps. By default, the system picks the top 10 stocks by turnover from the day's data. Use this to target specific symbols instead.
+
+**Type:** one or more stock symbols (space-separated)
+**Default:** auto-selected top turnover stocks
+
+**Examples:**
+
+```bash
+# Fetch per-stock data for specific symbols
+python run_analysis.py --steps price-summary stock-financials --symbols NICA NABIL
+
+# Fetch fundamentals for a single stock
+python run_analysis.py --steps fundamentals broker-holdings --symbols API
+
+# Combine with global + per-stock steps
+python run_analysis.py --steps top-accumulation price-summary --symbols NICA API NABIL
+
+# Fetch sector growth for specific sectors (instead of all 11)
+python run_analysis.py --steps sector-growth --symbols BANKING HYDROPOWER
+```
+
+---
+
+#### `--force`
+
+Re-fetch and overwrite all output files even if they already exist for the target date. Without this flag, existing per-call JSON files are reused (skipping API calls for cached steps).
+
+**Type:** boolean flag
+**Default:** `False` (uses cached files when available)
+
+**Examples:**
+
+```bash
+# Full pipeline, ignoring all cached data
+python run_analysis.py --force
+
+# Force re-fetch specific steps
+python run_analysis.py --steps top-accumulation broker-picks --force
+
+# Force per-stock re-fetch for specific symbols
+python run_analysis.py --steps fundamentals broker-holdings --symbols NICA --force
+```
+
+---
+
+#### `--date YYYY-MM-DD`
+
+Target date for reading and writing output files. When omitted, defaults to today's date. Use this to re-analyze past data or compile data from a previous day.
+
+**Type:** date string in ISO format
+**Default:** today's date (system clock)
+
+**Examples:**
+
+```bash
+# Run AI on data from a specific past date
+python run_analysis.py --steps ai --date 2026-05-07
+
+# Compile data from a past date (no API calls)
+python run_analysis.py --steps compile --date 2026-05-17
+
+# Full pipeline for a specific date
+python run_analysis.py --force --date 2026-05-16
+
+# Re-run AI with --from-compiled on past data
+python run_analysis.py --steps ai --from-compiled --date 2026-05-17
+```
+
+---
+
+#### `--from-compiled`
+
+Skip compilation and scoring — load `compiled.json` directly for AI analysis. Must be used with `--steps ai` and requires a previously generated `compiled.json` for the target date.
+
+**Type:** boolean flag
+**Default:** `False`
+
+**Examples:**
+
+```bash
+# Fast AI re-run: skip all fetching/compilation, use existing compiled.json
+python run_analysis.py --steps ai --from-compiled
+
+# Re-run AI on past compiled data
+python run_analysis.py --steps ai --from-compiled --date 2026-05-17
+
+# Note: --from-compiled without --steps has no effect
+```
+
+---
+
+### Common Patterns
+
+```bash
+# Full daily run (all data fresh)
+python run_analysis.py --force
+
+# Quick AI-only from existing data
+python run_analysis.py --steps ai --from-compiled
+
+# Rebuild compiled.json and re-run AI
+python run_analysis.py --steps compile ai --date 2026-05-17
+
+# Deep-dive into specific stocks
+python run_analysis.py --steps fundamentals stock-financials broker-holdings broker-holding-changes --symbols NICA API
+
+# Just the market overview (no per-stock fetches)
+python run_analysis.py --steps top-accumulation looser-gainer home-summary nepse-index
+
+# Fetch only, no AI
+python run_analysis.py --steps top-accumulation broker-picks looser-gainer
+```
+
+
+## `test_ai.py` — Standalone AI Test Harness
+
+A separate script for testing the AI analysis without running the full pipeline. Uses the latest `compiled.json` from `output/`.
+
+```
+python test_ai.py [--date YYYY-MM-DD] [--render-only]
+```
+
+### Arguments
+
+| Argument | Description |
+|----------|-------------|
+| *(none)* | Uses latest compiled.json, calls the AI API |
+| `--date YYYY-MM-DD` | Uses compiled.json from a specific date |
+| `--render-only` | Skips API call, renders HTML from existing AI result |
+| `--render-only --date YYYY-MM-DD` | Renders HTML from a specific date's existing result |
+
+### Examples
+
+```bash
+# Full test: call AI and generate HTML
+python test_ai.py
+
+# Test with specific date
+python test_ai.py --date 2026-05-12
+
+# Just re-render HTML from a previous result
+python test_ai.py --render-only
+
+# Re-render HTML for a past date
+python test_ai.py --render-only --date 2026-05-12
+```
+
+
+## Pipeline Steps Reference
+
+### Global Steps (market-wide data)
+
+| Step | API Endpoint | Data Fetched |
+|------|-------------|--------------|
+| `top-accumulation` | `/sastoshare/floorsheet/top-accumulation` | Top broker accumulation & distribution for today, 1 week, and 2 week ranges |
+| `broker-picks` | `/sastoshare/ajax/floorsheet/broker-picks` | Top 10 brokers' buy/sell picks across 5 time ranges (today, week, month, 3m, 1y) |
+| `looser-gainer` | `/sastoshare/home-summary/looser-gainer` | Top daily gainers and top daily losers |
+| `nepse-index` | `/sastoshare/home-summary/prices` | NEPSE composite index value, change, and percent change |
+| `home-summary` | `/sastoshare/home-summary/weekly-monthly-gain` | Weekly and monthly top gainers, losers, and turnover leaders |
+| `promoter-lock` | `/sastoshare/ajax/promoter_lock` | Upcoming promoter share lock-in expirations |
+| `sector-growth` | `/sastoshare/tearsheet/filter/growth` | 3-year and 5-year CAGR for all 11 NEPSE sectors |
+
+### Per-Stock Steps (auto-selects top 10 turnover stocks)
+
+| Step | API Endpoint | Data Fetched |
+|------|-------------|--------------|
+| `broker-holdings` | `/sastoshare/swing-traders/floor-sheet` | Per-symbol broker-level holdings across 5 time ranges (today, week, month, 3m, 1y) |
+| `broker-holding-changes` | `/sastoshare/dealers/filter/cumulative` | Per-symbol net broker position changes (1D, 1W, 1M, 6M) |
+| `fundamentals` | `/ajax/signals` + `/sastoshare/tearsheet` | Statistical table (alpha, beta, sharpe, std dev, 52w high/low) and tearsheet (EPS, PE, BV, ROE, market cap, sector) |
+| `price-summary` | `/sastoshare/tearsheet/filter/price-summary` | 30-day daily price, high/low, volume, turnover history |
+| `price-performance` | `/sastoshare/tearsheet/filter/price-performance` | Returns for 1D, 1W, 1M, 3M, 6M, 1Y, 3Y, 5Y |
+| `stock-financials` | `/sastoshare/tearsheet/filter/financials` | Financial statement items (revenue, profit, equity, liabilities) for latest fiscal year |
+| `financials-menu` | `/ajax/financials-menu` | List of available fiscal years with quarter-end dates |
+
+### Meta Steps
+
+| Step | Description |
+|------|-------------|
+| `compile` | Reads all per-step compacts from `output/{date}/`, consolidates per-symbol data, and assembles `compiled.json`. Makes no API calls. |
+| `ai` | Reads `compiled.json`, builds the AI prompt, calls OpenRouter, parses the ranked watchlist response. Saves `watchlist.json` and generates terminal + HTML output. |
+
+
+## Output Structure
 
 ### Per-date directory (`output/YYYY-MM-DD/`)
 
 ```
 output/2026-05-17/
-├── compiled.json                         ← compact data fed to AI
-├── watchlist.json                        ← AI response
-├── home_summary_compact.json             ← market-wide movers (columnar)
-├── top_accumulation_compact.json         ← broker flow aggregation
-├── broker_holding_changes_compact.json   ← per-symbol net broker flows
-├── broker_holdings_compact.json          ← broker-level holdings
-├── stock_financials_compact.json         ← last-year financials
-├── broker_picks_compact.json             ← per-broker picks
-├── price_summary_compact.json            ← per-symbol price history
-├── price_performance_compact.json        ← per-symbol returns
-├── promoter_lock_compact.json            ← imminent lock expiries
-├── ..._NICA_compact.json                 ← per-symbol intermediates
-└── ...__NICA.json                        ← raw API responses
+├── compiled.json                         # Compact data fed to AI (all stocks)
+├── watchlist.json                        # AI response (ranked watchlist)
+├── home_summary_compact.json             # Market-wide movers (columnar)
+├── top_accumulation_compact.json         # Broker flow aggregation
+├── broker_holding_changes_compact.json   # Per-symbol net broker flows
+├── broker_holdings_compact.json          # Broker-level holdings
+├── broker_picks_compact.json             # Per-broker top picks
+├── stock_financials_compact.json         # Last-year financials (all symbols)
+├── price_summary_compact.json            # Per-symbol price history
+├── price_performance_compact.json        # Per-symbol returns
+├── promoter_lock_compact.json            # Imminent lock expirations
+├── sector_growth_compact.json            # Sector CAGR data
+├── looser_gainer_compact.json            # Daily gainers/losers
+├── nepse_index_compact.json              # NEPSE index value
+├── fundamentals_NICA_compact.json        # Per-symbol intermediates
+├── broker_holdings_NICA_compact.json
+├── price_summary_NICA.json               # Raw API responses
+└── ...
 ```
 
-### Final output
+### Top-level output
 
 | File | Description |
 |------|-------------|
-| `output/watchlist_{date}.json` | AI-ranked watchlist |
+| `output/watchlist_{date}.json` | AI-ranked watchlist for the date |
 | `output/watchlist_{date}.html` | Human-readable HTML report |
-| `output/{date}/compiled.json` | Full data sent to AI (compact format) |
-| `output/{date}/watchlist.json` | AI response copy |
+| `output/{date}/compiled.json` | Full compacted data sent to AI |
+| `output/{date}/watchlist.json` | AI response copy (same content as top-level) |
+
+### `test_ai.py` output
+
+| File | Description |
+|------|-------------|
+| `output/ai_test_result_{date}.json` | Raw AI response |
+| `output/ai_test_report_{date}.json` | Structured ranked stocks |
+| `output/ai_test_report_{date}.html` | Interactive HTML with all pipeline data per stock |
+
 
 ## How It Works
 
-1. **Authenticate** — Playwright logs into nepsealpha.com, handles Cloudflare Turnstile.
-2. **Fetch** — 3 concurrent tiers: global (semaphore=3), broker picks, per-stock deep data.
-3. **Compact** — Each API response immediately compiled to columnar format (`{schema, data}`), reducing size ~70-90%.
-4. **Compile** — All compacts consolidated and assembled into `compiled.json` — top 20 turnover stocks with full data.
-5. **AI** — OpenRouter receives top 20 stocks with price, fundamentals, broker flows, 52-week, financials. Returns ranked watchlist 1-20 with confidence and reasoning.
-6. **Output** — Terminal display, JSON, and HTML.
+1. **Authenticate** — Playwright logs into nepsealpha.com, captures the FSK token, and handles Cloudflare Turnstile challenges.
+2. **Fetch global** — Fetches all global steps concurrently (semaphore-limited to `CONCURRENCY_LIMIT`).
+3. **Fetch per-stock** — Auto-selects top turnover stocks (or uses `--symbols`), then fetches per-stock deep data concurrently.
+4. **Compact** — Each API response is immediately compiled to a columnar format (`{schema, columns, data}`), reducing size by 70-90%.
+5. **Compile** — All compacts are consolidated and assembled into `compiled.json` — top turnover stocks with full broker flow, price, fundamentals, and financial data.
+6. **AI ranking** — OpenRouter receives the top stocks with broker flow as primary signal (Tier 1 brokers 60% weight, Tier 2 25%, Tier 3 15%), plus price data, fundamentals, and financial statements. Returns a ranked watchlist of 1-10 with buy direction, confidence scores, and reasoning.
+7. **Output** — Terminal display (rich-formatted tables), JSON file, and HTML report.
+
 
 ## Project Structure
 
 ```
 watchlist-scanner/
 ├── run_analysis.py            # Entry point — full pipeline orchestrator
-├── config.py                  # Env vars, URLs, endpoints, thresholds
-├── login.py                   # Browser auth + Cloudflare bypass
-├── fetcher.py                 # API endpoints + concurrent fetch orchestrators
-├── prompt_builder.py          # Builds user message from compiled.json
-├── system_prompt.py           # AI system prompt (ranks stocks 1-20)
-├── ai_client.py               # OpenRouter API client
-├── output.py                  # Terminal + JSON + HTML output
+├── config.py                  # .env vars, API URLs, endpoints, thresholds
+├── login.py                   # Playwright browser auth + Cloudflare Turnstile bypass
+├── fetcher.py                 # 14+ API endpoint functions + concurrent fetch orchestrators
+├── prompt_builder.py          # Builds AI user message from compiled.json
+├── system_prompt.py           # AI system prompt (broker-flow-first ranking rules)
+├── ai_client.py               # OpenRouter API client with JSON extraction/retry
+├── output.py                  # Terminal (rich) + JSON + HTML output
 ├── output_manager.py          # Per-call persistence + compact compilers
 ├── compiler.py                # Reads compacts → compiled.json
 ├── consolidator.py            # Merges per-symbol compacts → unified compacts
 ├── scorer.py                  # Scoring engine (inactive — commented out)
-├── history.py                 # Session history comparison (inactive)
-├── session_store.py           # Session persistence
-├── logger.py                  # Structured logging
+├── history.py                 # Historical comparison across past sessions (inactive)
+├── session_store.py           # Session persistence (save/load/cleanup)
+├── verifier.py                # Stage 3 AI verification pass (inactive)
+├── output_validator.py        # Post-parse validation of AI output (inactive)
+├── logger.py                  # Structured logging to console + nepse.log
+├── test_ai.py                 # Standalone AI test harness
+├── test_api.py                # Quick OpenRouter connectivity test
+├── test_api_direct.py         # Direct AsyncOpenAI test
 ├── data/
-│   └── broker_registry.json   # Broker ID → firm name mapping
-├── docs/                      # Documentation
-├── sessions/                  # Session snapshots
-├── output/                    # Generated reports + per-call JSON
-├── PRIMER.md                  # Comprehensive documentation
+│   └── broker_registry.json   # 89 broker IDs → firm names
+├── docs/                      # API documentation and implementation plans
+├── sessions/                  # Browser session snapshots
+├── output/                    # Generated reports + per-call JSON (YYYY-MM-DD/ subdirs)
+├── .env.example               # Environment variable template
+├── pyproject.toml             # Project metadata
 └── README.md                  # This file
 ```
 

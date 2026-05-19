@@ -1,11 +1,12 @@
 """
 prompt_builder.py - Constructs the AI prompt payload.
-Sends top 20 turnover stocks with full broker flow + fundamentals for AI ranking.
+Sends top turnover stocks with full broker flow + fundamentals for AI ranking.
 """
 
 import json
 from typing import Optional
 
+import config
 import logger
 from system_prompt import SYSTEM_PROMPT
 
@@ -87,7 +88,7 @@ def build_payload(
                 continue
             period_schema = schema.get(period, [])
             if period_schema:
-                result[period] = [dict(zip(period_schema, row)) for row in data[:20]
+                result[period] = [dict(zip(period_schema, row)) for row in data[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
                                   if isinstance(row, list)]
         return result
 

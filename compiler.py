@@ -132,7 +132,7 @@ def _gl_lists(gl: dict | None) -> tuple:
 
 
 def _hs_turnover(hs: dict | None) -> dict:
-    """home_summary compact: filter today/weekly/monthly to top 20 by turnover."""
+    """home_summary compact: filter today/weekly/monthly to top N by turnover."""
     if not isinstance(hs, dict):
         return {}
 
@@ -154,12 +154,12 @@ def _hs_turnover(hs: dict | None) -> dict:
         if not isinstance(data, list) or not data:
             result[period] = []
             continue
-        # Sort by turnover at idx (descending), keep top 20
+        # Sort by turnover at idx (descending), keep top N
         sorted_data = sorted(
             (item for item in data if isinstance(item, list) and len(item) > idx and item[idx]),
             key=lambda x: x[idx],
             reverse=True,
-        )[:20]
+        )[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
         result[period] = sorted_data
 
     return result
@@ -275,11 +275,11 @@ def compile(date_str: str) -> dict:
         if isinstance(today, list):
             valid = [row for row in today
                      if isinstance(row, list) and len(row) >= 4 and row[3]]
-            top_volume_data = sorted(valid, key=lambda x: x[3], reverse=True)[:20]
+            top_volume_data = sorted(valid, key=lambda x: x[3], reverse=True)[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
 
     top_volume = {
         "schema": top_volume_schema,
-        "_note": "Top 20 stocks by session turnover (descending)",
+        "_note": "Top stocks by session turnover (descending)",
         "data": top_volume_data,
     }
 
@@ -289,6 +289,10 @@ def compile(date_str: str) -> dict:
     # Filter price_performance to top turnover stocks only
     pp_all = _pp_dict(compacts["price_performance"])
     price_performance = {sym: data for sym, data in pp_all.items() if sym in top_turnover_symbols}
+
+    # Filter broker_holdings and broker_holding_changes to top turnover stocks only
+    broker_holdings = {sym: data for sym, data in broker_holdings.items() if sym in top_turnover_symbols}
+    broker_holding_changes = {sym: data for sym, data in broker_holding_changes.items() if sym in top_turnover_symbols}
 
     # Financials from raw
     sector_by_symbol, financials_by_symbol, week_52_high_low = _build_financials(date_str)
