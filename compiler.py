@@ -366,6 +366,57 @@ def compile(date_str: str) -> dict:
             "compacts_loaded":  loaded,
             "compacts_expected": 10,
             "_fetched_at":      _now_iso(),
+            "_data_notes": {
+                "filtering": (
+                    f"All per-symbol data (broker_holdings, financials, sector, "
+                    f"week_52_high_low) is filtered to only the top "
+                    f"{config.BROKER_HOLDINGS_MAX_SYMBOLS} stocks by today's turnover "
+                    f"from market_snapshot.today."
+                ),
+                "market_snapshot": (
+                    "Derived from home_summary compact. Each time period "
+                    "(today/weekly/monthly) is truncated to top N stocks by turnover. "
+                    "This is NOT the full market — only the most actively traded stocks."
+                ),
+                "nepse_change_pct": (
+                    "Computed in Python from the last 2 entries in "
+                    "nepse_index.index_history: (latest_value - previous_value) / "
+                    "previous_value * 100. Rounded to 2 decimals."
+                ),
+                "top_accumulation": (
+                    "Per-broker per-period format. Each period has broker IDs as keys, "
+                    "each containing the stocks that broker accumulated most. "
+                    "Schema per row: [symbol, quantity, percent_of_broker_total]. "
+                    "Not a per-symbol summary — shows broker-level activity."
+                ),
+                "top_distribution": (
+                    "Same structure as top_accumulation. Per-broker per-period. "
+                    "Schema: [symbol, quantity, percent_of_broker_total]."
+                ),
+                "broker_holdings": (
+                    "Per symbol, per range (today/week/month/3_month/1_year). "
+                    "Rows sorted by hold_qty descending. First group = top 10 "
+                    "accumulators, last group = bottom 10 distributors. "
+                    "Intermediate brokers are trimmed. flow_summary is pre-computed "
+                    "— read directly, do NOT recalculate."
+                ),
+                "week_52_high_low": (
+                    "dist_high_pct computed in Python: "
+                    "(52w_high - last_traded_price) / 52w_high * 100. "
+                    "Higher value = further below the 52-week high."
+                ),
+                "financials_by_symbol": (
+                    "Merged from 2 API sources: stock fundamentals (alpha, beta, "
+                    "sharpe, VaR, volatility, yield, ATH/ATL) + tearsheet inertia "
+                    "(EPS, PE, BV, ROE, market cap, PB, net profit, QoQ/YoY growth). "
+                    "Fields may be null if the source API returned no data."
+                ),
+                "promoter_lock": (
+                    "Filtered to ±90 days from today. Includes both recently "
+                    "unlocked (past 90 days) and upcoming expiries (next 90 days). "
+                    "Fields: see inline schema array."
+                ),
+            },
         },
         "market_data": market_data,
     }
