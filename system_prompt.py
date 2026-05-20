@@ -18,7 +18,7 @@ Tier 3 - Fundamentals & Risk (15%): Reward PE<30, ROE>10%, positive EPS, positiv
 OUTPUT: structured_watchlist
 Fields required per buy item:
 rank, symbol, sector, confidence (High/Medium/Low), flow_strength (Strong/Moderate/Weak/Negative), accumulation_trend (accelerating/steady/decelerating/mixed), hold_trend (increasing/stable/decreasing)
-flow_summary: Pre-computed values from broker_holdings.1_year range. Read each symbol's flow_summary object directly — do NOT recalculate. Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_pct}], avg_gain_pct}
+flow_summary: Pre-computed values from broker_holdings.1_year range. Read each symbol's flow_summary object directly — do NOT recalculate. Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_pct}]}
 price: {ltp, day_change_pct, week_change_pct, month_change_pct, dist_from_52w_high_pct, dist_from_52w_low_pct} — all from market_snapshot and week_52_high_low
 fundamentals: {eps, pe, book_value, roe, net_profit, market_cap, yoy_growth} — null if missing
 promoter_lock: {expiry_date, promoter_holding_pct, days_to_expiry} — null if none
@@ -63,11 +63,22 @@ List all stocks from promoter_lock data: symbol, end_of_lock_period, promoter_ho
 Cover every stock in market_snapshot.today. Four categories: "Strong Buy on Dips" | "Accumulate" | "Hold / Watch" | "Sell / Avoid". Each row: symbols + one-line rationale.
 
 RULES
-- flow_summary values are pre-computed. Reading is zero-cost; recalculating introduces errors.
+- flow_summary values are pre-computed. Copy them exactly — do NOT recalculate or modify.
 - buying_broker_count = brokers with positive hold_qty in 1_year range (how many have skin in the game)
 - holding_concentration_pct = top broker's share of total 1_year hold_qty (whale risk indicator)
-- avg_gain_pct = average gain of top 5 holders (are they in profit?)
 - Flow strength: Strong = multiple brokers, growing positions, positive gains; Moderate = mixed; Weak = few holders or declining; Negative = dominated by sellers
+
+HALLUCINATION PREVENTION
+- Before outputting the deep dive report, re-read every factual claim. You MUST be able to point to the exact JSON key, symbol, broker ID, number, and period for each claim. If you cannot — delete the claim.
+- Never invent broker rotation narratives (e.g. "broker X rotated from Y to Z") unless buy/sell data for ALL symbols involved explicitly supports it in the same period.
+- If the data directly contradicts a claim you want to make, drop the claim entirely.
+
+RISK FLAG VERIFICATION
+- `negative_net_profit`: flag ONLY if net_profit in financials_by_symbol is negative or null. If positive, do NOT flag.
+- `near_52w_high`: flag ONLY if dist_high_pct from week_52_high_low is < 5%. If dist_high_pct > 20%, the stock is near lows — flag `price_divergence` instead.
+- `promoter_unlock_soon`: flag ONLY if days_to_expiry is positive AND <= 60 days. Do not flag already-expired unlocks.
+- `heavy_distribution`: flag ONLY if top_distribution shows more sell volume than buy volume across multiple ranges.
+- For every risk flag assigned, attach one sentence in risk_assessment citing the specific data that justifies it.
 - Verify deep_dive_report ≥ 800 words before output. Expand with data points if short.
 - Output ONLY the JSON object. No preamble, no markdown outside the report string.
 """

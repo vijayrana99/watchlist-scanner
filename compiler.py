@@ -241,15 +241,11 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
             for h in holding[:3]
         ]
 
-        top5 = holding[:5]
-        avg_gain = round(sum(h[2] for h in top5) / len(top5), 2) if top5 else 0
-
         bh["flow_summary"] = {
             "_note": "Pre-computed by Python — read directly, do NOT recalculate.",
             "buying_broker_count": len(buying_ids),
             "holding_concentration_pct": concentration,
             "top_holders": top_holders,
-            "avg_gain_pct": avg_gain,
         }
 
 
