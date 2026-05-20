@@ -204,6 +204,55 @@ def _bh_dict(bh: dict | None) -> dict:
     return {k: v for k, v in bh.items() if not k.startswith("_")}
 
 
+def _compute_flow_summary(broker_holdings: dict) -> None:
+    """
+    Pre-computes flow_summary for each stock so the AI reads exact values
+    instead of doing arithmetic (which LLMs get wrong).
+
+    Broker row schema: [broker_id, buy_qty, buy_avg, sell_qty, sell_avg,
+                        hold_qty, hold_avg, gain_pct]
+    """
+    for sym, bh in broker_holdings.items():
+        year_range = (bh.get("ranges") or {}).get("1_year", {})
+        brokers = year_range.get("brokers", [])
+        if not brokers:
+            continue
+
+        # Collect brokers with positive hold_qty
+        holding = []  # (id, hold_qty, gain_pct)
+        buying_ids = set()
+        for row in brokers:
+            if not isinstance(row, list) or len(row) < 8:
+                continue
+            bid = row[0]
+            qty = row[5]
+            gain = row[7]
+            if isinstance(qty, (int, float)) and qty > 0:
+                buying_ids.add(bid)
+                holding.append((bid, qty, gain if isinstance(gain, (int, float)) else 0))
+
+        holding.sort(key=lambda x: x[1], reverse=True)
+        total = sum(h[1] for h in holding)
+
+        concentration = round((holding[0][1] / total * 100), 1) if total > 0 and holding else 0
+
+        top_holders = [
+            {"broker_id": h[0], "hold_qty": h[1], "gain_pct": round(h[2], 2)}
+            for h in holding[:3]
+        ]
+
+        top5 = holding[:5]
+        avg_gain = round(sum(h[2] for h in top5) / len(top5), 2) if top5 else 0
+
+        bh["flow_summary"] = {
+            "_note": "Pre-computed by Python — read directly, do NOT recalculate.",
+            "buying_broker_count": len(buying_ids),
+            "holding_concentration_pct": concentration,
+            "top_holders": top_holders,
+            "avg_gain_pct": avg_gain,
+        }
+
+
 def _dc_dict(dc: dict | None) -> dict:
     """broker_holding_changes compact: {SYM: {...}}."""
     if not isinstance(dc, dict):
@@ -273,6 +322,7 @@ def compile(date_str: str) -> dict:
 
     # Filter broker_holdings and broker_holding_changes to top turnover stocks only
     broker_holdings = {sym: data for sym, data in broker_holdings.items() if sym in top_turnover_symbols}
+    _compute_flow_summary(broker_holdings)
     broker_holding_changes = {sym: data for sym, data in broker_holding_changes.items() if sym in top_turnover_symbols}
 
     # Financials from raw
@@ -299,7 +349,7 @@ def compile(date_str: str) -> dict:
         "top_distribution":         dist,
         "promoter_lock":            promoter_lock,
         "broker_holdings":          broker_holdings,
-        "broker_holding_changes":        broker_holding_changes,
+        # "broker_holding_changes":        broker_holding_changes,  # TEST: excluded to debug AI hallucination
         "sector_by_symbol":         sector_by_symbol,
         "financials_by_symbol":     financials_by_symbol,
         "week_52_high_low":            week_52_high_low,
