@@ -211,13 +211,6 @@ def _dc_dict(dc: dict | None) -> dict:
     return {k: v for k, v in dc.items() if not k.startswith("_")}
 
 
-def _pp_dict(pp: dict | None) -> dict:
-    """price_performance compact: {SYM: {meta: ..., data: [...]}}."""
-    if not isinstance(pp, dict):
-        return {}
-    return {k: v for k, v in pp.items() if not k.startswith("_")}
-
-
 def _sg_dict(sg: dict | None) -> dict:
     """sector_growth compact: {SECTOR: {cagr_data: {...}}}."""
     if not isinstance(sg, dict):
@@ -244,7 +237,6 @@ def compile(date_str: str) -> dict:
         "broker_holdings":   _load_compact(date_str, "broker_holdings"),
         "broker_holding_changes": _load_compact(date_str, "broker_holding_changes"),
         "price_summary":     _load_compact(date_str, "price_summary"),
-        "price_performance": _load_compact(date_str, "price_performance"),
     }
     loaded = sum(1 for v in compacts.values() if v is not None)
 
@@ -267,8 +259,7 @@ def compile(date_str: str) -> dict:
     broker_holdings = _bh_dict(compacts["broker_holdings"])
     broker_holding_changes = _dc_dict(compacts["broker_holding_changes"])
 
-    # top_volume: extract from home_summary today data and compact
-    top_volume_schema = ["symbol", "last_price", "percent_change", "turnover"]
+    # Extract top turnover symbols from home_summary today for filtering per-symbol data
     top_volume_data = []
     if isinstance(home_summary, dict):
         today = home_summary.get("today", [])
@@ -277,18 +268,8 @@ def compile(date_str: str) -> dict:
                      if isinstance(row, list) and len(row) >= 4 and row[3]]
             top_volume_data = sorted(valid, key=lambda x: x[3], reverse=True)[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
 
-    top_volume = {
-        "schema": top_volume_schema,
-        "_note": "Top stocks by session turnover (descending)",
-        "data": top_volume_data,
-    }
-
     # Top turnover symbols for filtering per-symbol data
     top_turnover_symbols = {row[0] for row in top_volume_data}
-
-    # Filter price_performance to top turnover stocks only
-    pp_all = _pp_dict(compacts["price_performance"])
-    price_performance = {sym: data for sym, data in pp_all.items() if sym in top_turnover_symbols}
 
     # Filter broker_holdings and broker_holding_changes to top turnover stocks only
     broker_holdings = {sym: data for sym, data in broker_holdings.items() if sym in top_turnover_symbols}
@@ -309,27 +290,23 @@ def compile(date_str: str) -> dict:
     # Financial statements — compiled but excluded from payload (separate use case)
     # (fetch, compact, and consolidation remain active)
 
-    payload_kwargs = {
+    market_data = {
         "analysis_date":            date_str,
         "nepse_index":              nepse_index,
         "nepse_change_pct":         nepse_chg,
-        # "top_gainers":              top_gainers,  # removed — turnover-based priority
-        # "top_losers":               top_losers,   # removed
-        "top_volume":               top_volume,
-        "home_summary":             home_summary,
-        # "dividend_history":         dividend_history,  # removed
+        "market_snapshot":             home_summary,
+        "top_accumulation":         accum,
+        "top_distribution":         dist,
         "promoter_lock":            promoter_lock,
         "broker_holdings":          broker_holdings,
         "broker_holding_changes":        broker_holding_changes,
-        "price_performance":        price_performance,
-        # "financial_statements":     financial_statements,  # removed — separate use case
         "sector_by_symbol":         sector_by_symbol,
         "financials_by_symbol":     financials_by_symbol,
         "week_52_high_low":            week_52_high_low,
     }
 
     logger.info(
-        f"[compiler] compiled.json: {loaded}/11 compacts loaded, "
+        f"[compiler] compiled.json: {loaded}/10 compacts loaded, "
         f"{len(financials_by_symbol)} symbols with financials"
     )
 
@@ -337,8 +314,8 @@ def compile(date_str: str) -> dict:
         "meta": {
             "date":             date_str,
             "compacts_loaded":  loaded,
-            "compacts_expected": 11,
+            "compacts_expected": 10,
             "_fetched_at":      _now_iso(),
         },
-        "payload_kwargs": payload_kwargs,
+        "market_data": market_data,
     }

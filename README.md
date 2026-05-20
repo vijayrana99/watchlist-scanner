@@ -84,7 +84,6 @@ Specify which pipeline steps to run. Omit to run all steps (global fetch → per
 | `broker-holding-changes` | per-stock | Net broker position changes (1D, 1W, 1M, 6M) |
 | `fundamentals` | per-stock | Statistical performance (alpha, beta, sharpe) + tearsheet (EPS, PE, BV, ROE) |
 | `price-summary` | per-stock | 30-day price/volume history |
-| `price-performance` | per-stock | 1D through 5Y returns |
 | `stock-financials` | per-stock | Financial statement line items (last fiscal year) |
 | `financials-menu` | per-stock | Available fiscal years per stock |
 | `compile` | meta | Consolidate existing compacts into compiled.json (no API calls, no AI) |
@@ -307,7 +306,7 @@ python test_ai.py --render-only --date 2026-05-12
 
 ```
 output/2026-05-17/
-├── compiled.json                         # Compact data fed to AI (all stocks)
+├── compiled.json                         # Compact data fed to AI (price_performance excluded)
 ├── watchlist.json                        # AI response (ranked watchlist)
 ├── home_summary_compact.json             # Market-wide movers (columnar)
 ├── top_accumulation_compact.json         # Broker flow aggregation
@@ -316,7 +315,6 @@ output/2026-05-17/
 ├── broker_picks_compact.json             # Per-broker top picks
 ├── stock_financials_compact.json         # Last-year financials (all symbols)
 ├── price_summary_compact.json            # Per-symbol price history
-├── price_performance_compact.json        # Per-symbol returns
 ├── promoter_lock_compact.json            # Imminent lock expirations
 ├── sector_growth_compact.json            # Sector CAGR data
 ├── looser_gainer_compact.json            # Daily gainers/losers
@@ -351,7 +349,7 @@ output/2026-05-17/
 2. **Fetch global** — Fetches all global steps concurrently (semaphore-limited to `CONCURRENCY_LIMIT`).
 3. **Fetch per-stock** — Auto-selects top turnover stocks (or uses `--symbols`), then fetches per-stock deep data concurrently.
 4. **Compact** — Each API response is immediately compiled to a columnar format (`{schema, columns, data}`), reducing size by 70-90%.
-5. **Compile** — All compacts are consolidated and assembled into `compiled.json` — top turnover stocks with full broker flow, price, fundamentals, and financial data.
+5. **Compile** — All compacts are consolidated and assembled into `compiled.json` — top turnover stocks with full broker flow, fundamentals, and financial data (price performance excluded from AI payload).
 6. **AI ranking** — OpenRouter receives the top stocks with broker flow as primary signal (Tier 1 brokers 60% weight, Tier 2 25%, Tier 3 15%), plus price data, fundamentals, and financial statements. Returns a ranked watchlist of 1-10 with buy direction, confidence scores, and reasoning.
 7. **Output** — Terminal display (rich-formatted tables), JSON file, and HTML report.
 

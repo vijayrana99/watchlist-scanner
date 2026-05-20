@@ -96,8 +96,7 @@ Stocks flow through three classification levels:
 | 9 | `broker_holdings` | Tier 3 API | Per-symbol broker trade data |
 | 10 | `broker_holding_changes` | Tier 3 API | Per-symbol dealer net flow |
 | 11 | `price_summary` | Tier 3 API | Daily price/volume history |
-| 12 | `price_performance` | Tier 3 API | Return periods (1M–5Y) |
-| 13 | `sector_growth` | Tier 3 API | CAGR data by sector |
+| 12 | `sector_growth` | Tier 3 API | CAGR data by sector |
 
 ---
 
@@ -820,6 +819,7 @@ dist_high_pct = round((week_52_high - ltp) / week_52_high * 100, 2)
 ### 15.11 Price Performance Compact (per symbol)
 
 **File:** `price_performance_{SYMBOL}_compact.json`
+**Note:** Fetched and compacted for reference, but **excluded from `compiled.json`** (not sent to AI).
 
 ```json
 {

@@ -479,7 +479,6 @@ async def main():
     financials_by_symbol = {}
     week_52_high_low = {}
     sector_by_symbol = {}
-    price_performance_by_symbol = {}
     financial_statements_by_symbol = {}
     market_summary_by_symbol = {}
     broker_holding_changes = {}
@@ -494,7 +493,7 @@ async def main():
         compiled = compiler.compile(date_str)
         output_manager.save_json(compiled, date_str, "compiled.json", force=True)
         logger.success(
-            f"compiled.json saved: {len(compiled['payload_kwargs'])} keys, "
+            f"compiled.json saved: {len(compiled['market_data'])} keys, "
             f"{compiled['meta']['compacts_loaded']}/{compiled['meta']['compacts_expected']} compacts"
         )
         if args.symbols:
@@ -852,12 +851,9 @@ async def main():
                 output_manager.compile_price_performance(date_str, sym, force=args.force)
 
 
-            # Extract price_performance from tier3 results
+            # Extract stock_financials from tier3 results
             for key, val in tier3.items():
-                if key.startswith("price_performance__"):
-                    sym = key.removeprefix("price_performance__")
-                    price_performance_by_symbol[sym] = val
-                elif key.startswith("stock_financials__"):
+                if key.startswith("stock_financials__"):
                     sym = key.removeprefix("stock_financials__")
                     financial_statements_by_symbol[sym] = val
                     output_manager.compile_stock_financials(date_str, sym, force=args.force)
@@ -899,7 +895,7 @@ async def main():
             if not compiled:
                 logger.error("compiled.json not found. Run without --from-compiled first to generate it.")
                 sys.exit(1)
-            pk = compiled["payload_kwargs"]
+            pk = compiled["market_data"]
             logger.info(f"[from-compiled] NEPSE: {pk['nepse_index']} ({pk['nepse_change_pct']}%)")
 
         elif not fetch_steps:
@@ -914,24 +910,16 @@ async def main():
         if not args.from_compiled:
             compiled = compiler.compile(date_str)
             output_manager.save_json(compiled, date_str, "compiled.json", force=True)
-            pk = compiled["payload_kwargs"]
+            pk = compiled["market_data"]
 
-        # Call AI — single call for buy ranking
+        # Call AI — send compiled.json payload directly for full data
         logger.info("Calling AI for buy/sell ranking...")
         try:
-            buy_system_prompt, buy_user_message = prompt_builder.build_payload(
-                analysis_date=today_str,
-                nepse_index=pk["nepse_index"],
-                nepse_change_pct=pk["nepse_change_pct"],
-                top_volume=pk["top_volume"],
-                home_summary=pk["home_summary"],
-                broker_holdings=pk["broker_holdings"],
-                sector_by_symbol=pk["sector_by_symbol"],
-                financials_by_symbol=pk["financials_by_symbol"],
-                week_52_high_low=pk["week_52_high_low"],
-                price_performance=pk["price_performance"],
-                broker_holding_changes=pk.get("broker_holding_changes", {}),
-                promoter_lock=pk["promoter_lock"],
+            buy_system_prompt = prompt_builder.SYSTEM_PROMPT
+            buy_user_message = json.dumps(pk, ensure_ascii=False, default=str)
+            logger.info(
+                f"[ai] Sending compiled.json directly: {len(buy_system_prompt)} sys chars, "
+                f"{len(buy_user_message)} user chars, ~{(len(buy_system_prompt)+len(buy_user_message))//3} tokens"
             )
             watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
 

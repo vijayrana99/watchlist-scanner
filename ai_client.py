@@ -38,6 +38,9 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
     )
     max_retries = 2
 
+    # Save prompt snapshot for inspection on first attempt
+    _save_prompt_snapshot(system_prompt, user_message)
+
     for attempt in range(1, max_retries + 1):
         try:
             logger.info(
@@ -149,6 +152,30 @@ def _parse_json_response(raw: str) -> dict:
     )
 
     return parsed
+
+
+def _save_prompt_snapshot(system_prompt: str, user_message: str) -> None:
+    """Saves the full AI prompt (system + user message) to output/ for inspection."""
+    try:
+        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        path = config.OUTPUT_DIR / f"ai_prompt_{ts}.json"
+        snapshot = {
+            "timestamp": ts,
+            "model": config.OPENROUTER_MODEL,
+            "temperature": 0.2,
+            "max_tokens": config.OPENROUTER_MAX_TOKENS,
+            "system_prompt_chars": len(system_prompt),
+            "user_message_chars": len(user_message),
+            "total_chars": len(system_prompt) + len(user_message),
+            "est_tokens": (len(system_prompt) + len(user_message)) // 3,
+            "system_prompt": system_prompt,
+            "user_message": user_message,
+        }
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, indent=2, ensure_ascii=False)
+        logger.info(f"[ai_client] Prompt snapshot saved → {path.name}")
+    except Exception:
+        pass
 
 
 def _save_raw_response_on_error(error_text: str) -> None:
