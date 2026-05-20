@@ -251,7 +251,7 @@ def compile(date_str: str) -> dict:
     promoter_lock_data = _promo_list(pl_compact)
     promoter_lock = {
         "schema": pl_compact.get("schema", []) if isinstance(pl_compact, dict) else [],
-        "_note": "NEPSE promoter lock-in expiry data — next-90-day window only",
+        "_note": "NEPSE promoter lock-in expiry data — ±90-day window (recently unlocked + upcoming)",
         "data": promoter_lock_data,
     }
     accum = _accum_dict(compacts["top_accumulation"])

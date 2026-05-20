@@ -51,14 +51,14 @@ Per sector: sum one_month net shares across constituent stocks. Compare with ave
 - Broker Dynamics: who is in profit, by how much, any cross-stock rotation
 - Price & Technical: LTP, 52w high/low, key returns, flow confirmation
 - Fundamentals: PE, ROE, EPS, QoQ/YoY growth, Sharpe, Alpha, VaR
-- Promoter Risk: only if expiry within 90 days
+- Promoter Risk: only if expiry within ±90 days (upcoming or recently unlocked)
 - Takeaway: one decisive sentence (e.g. "Buy on dips, stop below 640")
 
 ## 5. Contrarian & Opportunity Signals
 Stocks where short-term flow contradicts long-term accumulation, or price near support with buying. State entry logic and confirmation needed.
 
 ## 6. Promoter Lock Watch
-List all stocks from promoter_lock data with expiry within 90 days: symbol, date, promoter %, sector. Flag if any appear in market_snapshot.today and discuss supply risk.
+List all stocks from promoter_lock data (upcoming + recently unlocked ±90 day window): symbol, date, promoter %, sector. Flag if any appear in market_snapshot.today and discuss supply risk.
 
 ## 7. Summary Action Table
 Cover every stock in market_snapshot.today. Four categories: "Strong Buy on Dips" | "Accumulate" | "Hold / Watch" | "Sell / Avoid". Each row: symbols + one-line rationale.

@@ -500,11 +500,11 @@ def compile_dividend_history(date_str: str, force: bool = False) -> Path | None:
 
 def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
     """
-    Reads promoter_lock.json, keeps only records with lock expiry within the
-    next 3 months from today, and writes promoter_lock_compact.json.
+    Reads promoter_lock.json, keeps records with lock expiry within a
+    6-month window (±3 months from today), and writes promoter_lock_compact.json.
 
-    Already-expired and far-future locks are dropped — only imminent
-    expiries matter for short-term analysis.
+    Includes both upcoming expiries (next 90 days) and recently unlocked
+    (last 90 days). Far-future and long-expired locks are dropped.
     """
     raw = load_json(date_str, "promoter_lock.json")
     if not isinstance(raw, list) or not raw:
@@ -529,6 +529,7 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
     from datetime import datetime, timedelta
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     three_months_ahead = today + timedelta(days=90)
+    three_months_ago = today - timedelta(days=90)
 
     rows = []
     dropped = 0
@@ -544,8 +545,8 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
             dropped += 1
             continue
 
-        # Keep only if expiring within next 90 days (not expired, not far future)
-        if exp_date < today or exp_date > three_months_ahead:
+        # Keep ±90 days window: recently unlocked or upcoming expiry
+        if exp_date < three_months_ago or exp_date > three_months_ahead:
             dropped += 1
             continue
 
