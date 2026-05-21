@@ -18,13 +18,14 @@ import config
 import logger
 
 
-async def call_ai(system_prompt: str, user_message: str) -> dict:
+async def call_ai(system_prompt: str, user_message: str, date_str: str = None) -> dict:
     """
     Sends the prompt to OpenRouter and returns the parsed watchlist JSON.
 
     Parameters:
         system_prompt: System role instructions (from prompt_builder.py)
         user_message:  JSON data payload string (from prompt_builder.py)
+        date_str:      Analysis date (YYYY-MM-DD) — used for prompt snapshot filename
 
     Returns:
         Parsed dict matching the watchlist schema.
@@ -39,7 +40,7 @@ async def call_ai(system_prompt: str, user_message: str) -> dict:
     max_retries = 2
 
     # Save prompt snapshot for inspection on first attempt
-    _save_prompt_snapshot(system_prompt, user_message)
+    _save_prompt_snapshot(system_prompt, user_message, date_str)
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -154,13 +155,17 @@ def _parse_json_response(raw: str) -> dict:
     return parsed
 
 
-def _save_prompt_snapshot(system_prompt: str, user_message: str) -> None:
-    """Saves the full AI prompt (system + user message) to output/ for inspection."""
+def _save_prompt_snapshot(system_prompt: str, user_message: str, date_str: str = None) -> None:
+    """Saves the full AI prompt (system + user message) to output/prompts/ for inspection."""
     try:
-        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        path = config.OUTPUT_DIR / f"ai_prompt_{ts}.json"
+        ts = datetime.now().strftime("%H%M%S")
+        label = date_str or datetime.now().strftime("%Y-%m-%d")
+        prompt_dir = config.OUTPUT_DIR / "prompts"
+        prompt_dir.mkdir(parents=True, exist_ok=True)
+        path = prompt_dir / f"ai_prompt_{label}_{ts}.json"
         snapshot = {
-            "timestamp": ts,
+            "analysis_date": label,
+            "saved_at": datetime.now().isoformat(),
             "model": config.OPENROUTER_MODEL,
             "temperature": 0.2,
             "max_tokens": config.OPENROUTER_MAX_TOKENS,
@@ -173,7 +178,7 @@ def _save_prompt_snapshot(system_prompt: str, user_message: str) -> None:
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(snapshot, f, indent=2, ensure_ascii=False)
-        logger.info(f"[ai_client] Prompt snapshot saved → {path.name}")
+        logger.info(f"[ai_client] Prompt snapshot saved → prompts/{path.name}")
     except Exception:
         pass
 

@@ -921,7 +921,7 @@ async def main():
                 f"[ai] Sending compiled.json directly: {len(buy_system_prompt)} sys chars, "
                 f"{len(buy_user_message)} user chars, ~{(len(buy_system_prompt)+len(buy_user_message))//3} tokens"
             )
-            watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message)
+            watchlist_data = await ai_client.call_ai(buy_system_prompt, buy_user_message, date_str=date_str)
 
         except Exception as e:
             logger.error(f"AI call failed: {e}")
