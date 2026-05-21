@@ -934,6 +934,7 @@ async def main():
             watchlist_data,
             nepse_index=pk["nepse_index"],
             nepse_change_pct=pk["nepse_change_pct"],
+            date_str=date_str,
         )
 
         session_data = {
@@ -946,7 +947,7 @@ async def main():
             "output": watchlist_data,
         }
         session_store.save_session(session_data)
-        output.save_output(watchlist_data, session_data)
+        output.save_output(watchlist_data, session_data, date_str=date_str)
 
         logger.info("-" * 60)
         logger.success("Run complete.")

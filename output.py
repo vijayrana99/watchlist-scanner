@@ -48,15 +48,17 @@ def _normalise_watchlist_data(data: dict) -> dict:
     return result
 
 
-def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct) -> None:
+def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct, date_str: str = None) -> None:
     """
     Prints the full watchlist to the terminal.
     Supports both new (watchlist) and legacy (buy_watchlist/sell_watchlist) formats.
     """
-    data = _normalise_watchlist_data(watchlist_data)
-    date_str = data["analysis_date"]
+    if not date_str:
+        date_str = watchlist_data.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
         date_str = datetime.now().strftime("%Y-%m-%d")
+
+    data = _normalise_watchlist_data(watchlist_data)
 
     index_str = ""
     if nepse_index is not None:
@@ -195,14 +197,15 @@ def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct) -> None
     console.print()
 
 
-def save_output(watchlist_data: dict, session_data: dict) -> dict:
+def save_output(watchlist_data: dict, session_data: dict, date_str: str = None) -> dict:
     """
     Saves watchlist as JSON and HTML files.
 
     Returns:
         Dict of {"json": Path, "html": Path}
     """
-    date_str = watchlist_data.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
+    if not date_str:
+        date_str = watchlist_data.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
         date_str = datetime.now().strftime("%Y-%m-%d")
     json_path = config.OUTPUT_DIR / f"watchlist_{date_str}.json"
