@@ -11,9 +11,8 @@ PARSING RULES
 - week_52_high_low: {schema: [symbol, high, low, dist_high_pct], data[]}. dist_high_pct = how far below the 52-week high (in %).
 
 SCORING PRIORITY
-Tier 1 - Broker Flow (60%): Use broker_holdings across week→month→3_month→1_year ranges. Key signals: hold_qty growth across periods, multiple brokers increasing positions, high buy_qty vs sell_qty ratio, positive gain_pct (brokers in profit = conviction). Cross-reference with top_accumulation (shows which stocks each broker is accumulating most) and top_distribution (which stocks each broker is distributing). Penalize: hold_qty declining across ranges, brokers in loss, stock appears in many brokers' distribution lists.
+Tier 1 - Broker Flow (75%): Use broker_holdings across week→month→3_month→1_year ranges. Key signals: hold_qty growth across periods, multiple brokers increasing positions, high buy_qty vs sell_qty ratio, positive gain_pct (brokers in profit = conviction). Cross-reference with top_accumulation (shows which stocks each broker is accumulating most) and top_distribution (which stocks each broker is distributing). Penalize: hold_qty declining across ranges, brokers in loss, stock appears in many brokers' distribution lists.
 Tier 2 - Price & Volume (25%): From market_snapshot — compare today's day_percent_change vs weekly/monthly pct_change for momentum direction. High session_turnover signals liquidity. From week_52_high_low: proximity to 52w low with accumulation = contrarian opportunity. Near 52w high with distribution = profit-taking risk.
-Tier 3 - Fundamentals & Risk (15%): Reward PE<30, ROE>10%, positive EPS, positive qoq_growth/yoy_growth, low beta. Penalize: promoter unlock within 60 days, negative net_profit, high PE (>50), high volatility.
 
 OUTPUT: structured_watchlist
 Fields required per buy item:
