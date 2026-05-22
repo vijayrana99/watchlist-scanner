@@ -121,11 +121,22 @@ def _parse_json_response(raw: str) -> dict:
 
     parsed = json.loads(cleaned)
 
-    required_keys = ["analysis_date", "watchlist"]
+    # Normalise structured_watchlist → flat keys expected by downstream code
+    if "structured_watchlist" in parsed:
+        sw = parsed.pop("structured_watchlist")
+        if isinstance(sw, dict):
+            parsed["watchlist"] = sw.get("buy", [])
+            parsed["sell_list"] = sw.get("sell", [])
+            if sw.get("market_comment"):
+                parsed["market_comment"] = sw["market_comment"]
+            if sw.get("sector_sentiment"):
+                parsed["sector_sentiment"] = sw["sector_sentiment"]
+
+    required_keys = ["watchlist"]
     missing = [k for k in required_keys if k not in parsed]
 
-    if missing and "buy_watchlist" not in parsed and "sell_watchlist" not in parsed:
-        logger.warning(f"AI response missing expected keys: {missing}")
+    if missing and "buy_watchlist" not in parsed:
+        logger.warning(f"AI response missing expected watchlist keys: {missing}")
 
     if "buy_watchlist" in parsed and "watchlist" not in parsed:
         parsed["watchlist"] = parsed.pop("buy_watchlist")

@@ -38,7 +38,7 @@ import config
 import logger
 
 
-_ALWAYS_OVERWRITE = {"compiled.json", "watchlist.json"}
+_ALWAYS_OVERWRITE = {"compiled.json", "watchlist.json", "watchlist_enriched.json"}
 
 
 def _date_dir(date_str: str) -> Path:

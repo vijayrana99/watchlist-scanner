@@ -36,6 +36,8 @@ import scorer
 import history
 import session_store
 import prompt_builder
+import enricher
+import html_report
 import ai_client
 import output
 import output_manager
@@ -929,6 +931,16 @@ async def main():
             watchlist_data = {"watchlist": [], "market_comment": f"AI call failed: {e}"}
 
         output_manager.save_json(watchlist_data, date_str, "watchlist.json", force=True)
+
+        # Enrich: attach full compiled source data per stock for verification
+        try:
+            enriched_path = enricher.save_enriched(compiled, watchlist_data, date_str)
+            logger.info(f"[enricher] Enriched watchlist saved → {enriched_path.name}")
+            html_path = html_report.save_report_from_json(date_str)
+            if html_path:
+                logger.info(f"[html_report] HTML report saved → {html_path.name}")
+        except Exception as e:
+            logger.warning(f"[enricher] Enrichment skipped: {e}")
 
         output.print_watchlist(
             watchlist_data,
