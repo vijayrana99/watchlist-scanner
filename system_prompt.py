@@ -62,6 +62,9 @@ List all stocks from promoter_lock data: symbol, end_of_lock_period, promoter_ho
 Cover every stock in market_snapshot.today. Four categories: "Strong Buy on Dips" | "Accumulate" | "Hold / Watch" | "Sell / Avoid". Each row: symbols + one-line rationale.
 
 RULES
+- Source hierarchy: flow_summary > month range > week range > 1_year range. Pre-computed values ALWAYS take precedence.
+- When citing broker positions: use flow_summary numbers first. If quoting a raw range value, ALWAYS name the range (e.g. "broker 45 holds 100k in month range" NOT "broker 45 holds 100k"). Never cite a 1_year hold_qty as if it were a current position — 1_year is cumulative and may be net negative.
+- When traversing 1_year range: a negative hold_qty means the broker SOLD more than they bought over the year. Do not treat it as a positive holding.
 - flow_summary values are pre-computed. Reading is zero-cost; recalculating introduces errors.
 - buying_broker_count = brokers with positive hold_qty in month range (recent skin in the game)
 - holding_concentration_pct = top broker's share of total month hold_qty (whale risk, recent)
