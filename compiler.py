@@ -209,24 +209,35 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
     Pre-computes flow_summary for each stock so the AI reads exact values
     instead of doing arithmetic (which LLMs get wrong).
 
-    Broker row schema: [broker_id, buy_qty, buy_avg, sell_qty, sell_avg,
-                        hold_qty, hold_avg, gain_pct]
+    Count, concentration, and top holders use the MONTH range (recent flow
+    matters most). Gain % uses the 1_YEAR range (needs long cost basis).
     """
     for sym, bh in broker_holdings.items():
-        year_range = (bh.get("ranges") or {}).get("1_year", {})
-        brokers = year_range.get("brokers", [])
-        if not brokers:
+        ranges = bh.get("ranges") or {}
+        month_range = ranges.get("month", {})
+        month_brokers = month_range.get("brokers", [])
+        year_range = ranges.get("1_year", {})
+        year_brokers = year_range.get("brokers", [])
+        if not month_brokers:
             continue
 
-        # Collect brokers with positive hold_qty
-        holding = []  # (id, hold_qty, gain_pct)
+        # Build year lookup: broker_id → gain_pct
+        year_gain = {}
+        for row in year_brokers:
+            if isinstance(row, list) and len(row) >= 8:
+                g = row[7]
+                year_gain[row[0]] = g if isinstance(g, (int, float)) else 0
+
+        # Collect brokers with positive hold_qty in month
+        holding = []  # (id, hold_qty, gain_pct from 1_year)
         buying_ids = set()
-        for row in brokers:
+        for row in month_brokers:
             if not isinstance(row, list) or len(row) < 8:
                 continue
             bid = row[0]
             qty = row[5]
-            gain = row[7]
+            # Gain from 1_year cost basis (fall back to month if unavailable)
+            gain = year_gain.get(bid, row[7])
             if isinstance(qty, (int, float)) and qty > 0:
                 buying_ids.add(bid)
                 holding.append((bid, qty, gain if isinstance(gain, (int, float)) else 0))
@@ -245,7 +256,11 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
         avg_gain = round(sum(h[2] for h in top5) / len(top5), 2) if top5 else 0
 
         bh["flow_summary"] = {
-            "_note": "Pre-computed by Python — read directly, do NOT recalculate.",
+            "_note": (
+                "Pre-computed by Python — read directly, do NOT recalculate. "
+                "Count, concentration, top_holders from month range. "
+                "avg_gain_pct from 1_year cost basis."
+            ),
             "buying_broker_count": len(buying_ids),
             "holding_concentration_pct": concentration,
             "top_holders": top_holders,
@@ -398,7 +413,9 @@ def compile(date_str: str) -> dict:
                     "Rows sorted by hold_qty descending. First group = top 10 "
                     "accumulators, last group = bottom 10 distributors. "
                     "Intermediate brokers are trimmed. flow_summary is pre-computed "
-                    "— read directly, do NOT recalculate."
+                    "— read directly, do NOT recalculate. "
+                    "Count/concentration/top_holders use month range (recent flow). "
+                    "avg_gain_pct uses 1_year cost basis for meaningful gain."
                 ),
                 "week_52_high_low": (
                     "dist_high_pct computed in Python: "

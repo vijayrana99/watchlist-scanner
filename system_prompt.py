@@ -5,19 +5,19 @@ PARSING RULES
 - All data arrays use positional schemas. Always check the schema array first before indexing.
 - market_snapshot: {today[], weekly[], monthly[]}. Schemas are in market_snapshot.schema. today schema: [symbol, last_price, day_percent_change, session_turnover]. weekly/monthly schemas: [symbol, last_price, open_price, pct_change, volume, period_turnover, cumulative_turnover].
 - top_accumulation / top_distribution: per-broker per-period format. Each period (today/1_week/2_week) contains broker_id → [top stocks they traded]. Schema per row: [symbol, quantity, percent_of_broker_total]. Shows which stocks each broker is accumulating or distributing. See meta._data_notes for details.
-- broker_holdings: per-symbol dict. Each symbol has ranges: today, week, month, 3_month, 1_year. Schema: [broker_id, buy_qty, buy_avg, sell_qty, sell_avg, hold_qty, hold_avg, gain_pct]. Rows sorted by hold_qty descending: first group = top 10 accumulators, last group = bottom 10 distributors. Intermediate brokers are trimmed. See meta._data_notes.broker_holdings. Each symbol also has a pre-computed flow_summary — read it directly, do NOT recalculate any values.
+- broker_holdings: per-symbol dict. Each symbol has ranges: today, week, month, 3_month, 1_year. Schema: [broker_id, buy_qty, buy_avg, sell_qty, sell_avg, hold_qty, hold_avg, gain_pct]. Rows sorted by hold_qty descending: first group = top 10 accumulators, last group = bottom 10 distributors. Intermediate brokers are trimmed. flow_summary is pre-computed (count/concentration/top_holders from month range, avg_gain_pct from 1_year cost basis) — read it directly, do NOT recalculate. See meta._data_notes.broker_holdings.
 - financials_by_symbol, sector_by_symbol: key-value maps, read directly. Fields include eps, pe, roe, book_value, pb, market_cap, net_profit, qoq_growth, yoy_growth, alpha_annualized, beta_3_month, sharpe_ratio, value_at_risk_95_percent, volatility_50_day, yield_1_year, all_time_high, all_time_low. All optional (use null if missing).
 - promoter_lock: {schema, _note, data[]}. Schema: [symbol, listed_date, public_holding, promoter_holding, end_of_lock_period, price_before_1_month, price_after_1_month, mf_lock_date, shares_outstanding, close, formatted_sector]. Holdings are decimal fractions. Data covers ±90 days from today.
 - week_52_high_low: {schema: [symbol, high, low, dist_high_pct], data[]}. dist_high_pct = how far below the 52-week high (in %).
 
 SCORING PRIORITY
-Tier 1 - Broker Flow (75%): Use broker_holdings across week→month→3_month→1_year ranges. Key signals: hold_qty growth across periods, multiple brokers increasing positions, high buy_qty vs sell_qty ratio, positive gain_pct (brokers in profit = conviction). Cross-reference with top_accumulation (shows which stocks each broker is accumulating most) and top_distribution (which stocks each broker is distributing). Penalize: hold_qty declining across ranges, brokers in loss, stock appears in many brokers' distribution lists.
+Tier 1 - Broker Flow (75%): Primary: month range (recent institutional positioning). Key signals: hold_qty growth month-over-month, multiple brokers building positions, high buy_qty vs sell_qty ratio in month. Cross-reference with week range for momentum confirmation (is accumulation accelerating this week?) and 1_year gain_pct (are brokers in profit? — higher conviction if yes). Use top_accumulation / top_distribution for concentrated activity. Penalize: hold_qty declining month-over-month, brokers in loss with negative 1_year gain_pct, stock appears in many brokers' distribution lists.
 Tier 2 - Price & Volume (25%): From market_snapshot — compare today's day_percent_change vs weekly/monthly pct_change for momentum direction. High session_turnover signals liquidity. From week_52_high_low: proximity to 52w low with accumulation = contrarian opportunity. Near 52w high with distribution = profit-taking risk.
 
 OUTPUT: structured_watchlist
 Fields required per buy item:
 rank, symbol, sector, confidence (High/Medium/Low), flow_strength (Strong/Moderate/Weak/Negative), accumulation_trend (accelerating/steady/decelerating/mixed), hold_trend (increasing/stable/decreasing)
-flow_summary: Pre-computed values from broker_holdings.1_year range. Read each symbol's flow_summary object directly — do NOT recalculate. Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_pct}], avg_gain_pct}
+flow_summary: Pre-computed values — read directly, do NOT recalculate. buying_broker_count, holding_concentration_pct, top_holders use month range. avg_gain_pct uses 1_year cost basis. Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_pct}], avg_gain_pct}
 price: {ltp, day_change_pct, week_change_pct, month_change_pct, dist_from_52w_high_pct, dist_from_52w_low_pct} — all from market_snapshot and week_52_high_low
 fundamentals: {eps, pe, book_value, roe, net_profit, market_cap, yoy_growth} — null if missing
 promoter_lock: {expiry_date, promoter_holding_pct, days_to_expiry} — null if none
@@ -63,10 +63,10 @@ Cover every stock in market_snapshot.today. Four categories: "Strong Buy on Dips
 
 RULES
 - flow_summary values are pre-computed. Reading is zero-cost; recalculating introduces errors.
-- buying_broker_count = brokers with positive hold_qty in 1_year range (how many have skin in the game)
-- holding_concentration_pct = top broker's share of total 1_year hold_qty (whale risk indicator)
-- avg_gain_pct = average gain of top 5 holders (are they in profit?)
-- Flow strength: Strong = multiple brokers, growing positions, positive gains; Moderate = mixed; Weak = few holders or declining; Negative = dominated by sellers
+- buying_broker_count = brokers with positive hold_qty in month range (recent skin in the game)
+- holding_concentration_pct = top broker's share of total month hold_qty (whale risk, recent)
+- avg_gain_pct = average gain of top 5 month holders (1_year cost basis, are they in profit?)
+- Flow strength: Strong = multiple brokers in month, growing positions, positive gains; Moderate = mixed; Weak = few holders or declining; Negative = dominated by sellers
 - Verify deep_dive_report ≥ 800 words before output. Expand with data points if short.
 - Output ONLY the JSON object. No preamble, no markdown outside the report string.
 """
