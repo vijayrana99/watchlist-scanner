@@ -329,10 +329,11 @@ output/2026-05-17/
 
 | File | Description |
 |------|-------------|
-| `output/watchlist_{date}.json` | AI-ranked watchlist for the date |
-| `output/watchlist_{date}.html` | Human-readable HTML report |
+| `output/enriched/watchlist_{date}.json` | AI analysis + full compiled source data per stock |
+| `output/enriched/watchlist_{date}.html` | Interactive Material Design 3 dashboard |
+| `output/prompts/ai_prompt_{date}_{time}.json` | Full AI prompt snapshot for inspection |
 | `output/{date}/compiled.json` | Full compacted data sent to AI |
-| `output/{date}/watchlist.json` | AI response copy (same content as top-level) |
+| `output/{date}/watchlist.json` | Raw AI response (untouched original) |
 
 ### `test_ai.py` output
 
@@ -367,8 +368,11 @@ watchlist-scanner/
 ├── ai_client.py               # OpenRouter API client with JSON extraction/retry
 ├── output.py                  # Terminal (rich) + JSON + HTML output
 ├── output_manager.py          # Per-call persistence + compact compilers
-├── compiler.py                # Reads compacts → compiled.json
+├── compiler.py                # Reads compacts → compiled.json + pre-computes flow_summary
 ├── consolidator.py            # Merges per-symbol compacts → unified compacts
+├── enricher.py                # Attaches full source data from compiled.json to AI watchlist response
+├── html_report.py             # Generates interactive dashboard HTML from enriched JSON
+├── dashboard_sample.html      # Material Design 3 dashboard template (design reference)
 ├── scorer.py                  # Scoring engine (inactive — commented out)
 ├── history.py                 # Historical comparison across past sessions (inactive)
 ├── session_store.py           # Session persistence (save/load/cleanup)

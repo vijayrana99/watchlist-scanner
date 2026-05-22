@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>NEPSE WATCH - Overview</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script id="tailwind-config">
+tailwind.config = {
+  darkMode: "class",
+  theme: {
+    extend: {
+      colors: {
+        "primary": "#091426",
+        "on-primary": "#ffffff",
+        "primary-container": "#1e293b",
+        "on-primary-container": "#8590a6",
+        "secondary": "#505f76",
+        "on-secondary": "#ffffff",
+        "secondary-container": "#d0e1fb",
+        "on-secondary-container": "#54647a",
+        "tertiary": "#1e1200",
+        "on-tertiary": "#ffffff",
+        "surface": "#f7f9fb",
+        "surface-container-lowest": "#ffffff",
+        "surface-container-low": "#f2f4f6",
+        "surface-container": "#eceef0",
+        "surface-container-high": "#e6e8ea",
+        "surface-variant": "#e0e3e5",
+        "on-surface": "#191c1e",
+        "on-surface-variant": "#45474c",
+        "outline": "#75777d",
+        "outline-variant": "#c5c6cd",
+        "error": "#ba1a1a",
+        "error-container": "#ffdad6",
+        "on-error-container": "#93000a",
+        "background": "#f7f9fb",
+        "on-background": "#191c1e",
+        "green-custom": "#16a34a",
+        "green-light": "#dcfce7",
+        "green-border": "#bbf7d0",
+        "red-custom": "#dc2626",
+        "red-light": "#fee2e2",
+        "red-border": "#fecaca",
+        "amber-light": "#fef3c7",
+        "amber-border": "#fde68a",
+        "amber-custom": "#92400e",
+      },
+      borderRadius: {
+        DEFAULT: "0.125rem",
+        lg: "0.25rem",
+        xl: "0.5rem",
+        full: "0.75rem",
+      },
+      spacing: {
+        "inset-card": "1.25rem",
+        "margin-page": "2rem",
+        "stack-sm": "0.5rem",
+        "stack-md": "1rem",
+        "gutter-grid": "1.5rem",
+      },
+      fontFamily: {
+        sans: ["Inter", "sans-serif"],
+      },
+      fontSize: {
+        "display-lg": ["32px", {lineHeight:"40px",letterSpacing:"-0.02em",fontWeight:"700"}],
+        "display-lg-mobile": ["24px", {lineHeight:"32px",fontWeight:"700"}],
+        "headline-md": ["20px", {lineHeight:"28px",fontWeight:"600"}],
+        "label-caps": ["11px", {lineHeight:"16px",letterSpacing:"0.05em",fontWeight:"600",textTransform:"uppercase"}],
+        "table-data": ["13px", {lineHeight:"16px",fontWeight:"500"}],
+        "body-sm": ["13px", {lineHeight:"18px",fontWeight:"400"}],
+        "body-md": ["14px", {lineHeight:"20px",fontWeight:"400"}],
+      },
+    },
+  },
+}
+</script>
+<style>
+  body {
+    background-color: #f7f9fb;
+    color: #191c1e;
+    -webkit-font-smoothing: antialiased;
+    font-family: "Inter", sans-serif;
+  }
+  .section-divider {
+    display: flex; align-items: center; margin-bottom: 1rem;
+  }
+  .section-divider span { margin-right: 1rem; }
+  .section-divider .line { flex: 1; height: 1px; background: #e0e3e5; }
+  .page { display: none; }
+  .page.active { display: block; }
+  .nav-link { transition: all 0.15s; }
+  .nav-link:hover { background: #e0e3e5; }
+  .nav-link.active { background: #d0e1fb; color: #54647a; border-left: 2px solid #091426; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.05em; }
+  .tag-buy { background: #dcfce7; color: #16a34a; border: 1px solid #bbf7d0; }
+  .tag-sell { background: #fee2e2; color: #dc2626; border: 1px solid #fecaca; }
+  .tag-hold { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+  .tag-neutral { background: #eceef0; color: #75777d; border: 1px solid #c5c6cd; }
+  .tag-high { background: #fee2e2; color: #dc2626; border: 1px solid #fecaca; }
+  .tag-medium { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+  .tag-low { background: #dcfce7; color: #16a34a; border: 1px solid #bbf7d0; }
+  .pos { color: #16a34a; }
+  .neg { color: #dc2626; }
+  .neutral-color { color: #45474c; }
+  .spacer { height: 2rem; }
+  .perf-bar-track { flex: 1; height: 4px; background: #eceef0; border-radius: 2px; overflow: hidden; }
+  .perf-bar-fill { height: 100%; border-radius: 2px; }
+  .broker-id { font-weight: 600; color: #505f76; }
+  .accordion { border-top: 1px solid #e0e3e5; margin-top: 12px; }
+  .accordion-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; cursor: pointer; font-size: 12px; color: #75777d; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+  .accordion-head:hover { color: #45474c; }
+  .accordion-body { display: none; padding-bottom: 12px; }
+  .accordion-body.open { display: block; }
+  .acc-arrow { transition: transform 0.2s; font-size: 14px; }
+  .acc-arrow.open { transform: rotate(90deg); }
+  .range-tab { padding: 4px 14px; border-radius: 4px; font-size: 12px; font-weight: 500; cursor: pointer; background: #f2f4f6; color: #75777d; border: 1px solid #c5c6cd; transition: all 0.15s; }
+  .range-tab.active { background: #d0e1fb; color: #54647a; border-color: #d0e1fb; }
+  .stock-card { background: #ffffff; border: 1px solid #e0e3e5; border-radius: 0.5rem; overflow: hidden; transition: border-color 0.2s; }
+  .stock-card:hover { border-color: #c5c6cd; }
+  .table-section { width: 100%; overflow-x: auto; }
+  .table-section table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .table-section thead th { text-align: left; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: #75777d; font-weight: 600; padding: 12px 16px; border-bottom: 1px solid #e0e3e5; background: #f2f4f6; }
+  .table-section tbody td { padding: 12px 16px; color: #45474c; border-bottom: 1px solid #e0e3e5; font-size: 13px; }
+  .table-section tbody tr:hover { background: #f2f4f6; }
+  .table-section tbody tr:last-child { border-bottom: none; }
+  .breadcrumb { font-size: 13px; color: #75777d; margin-bottom: 1.5rem; }
+  .breadcrumb span { color: #505f76; }
+</style>
+</head>
+<body class="flex min-h-screen">
+
+<!-- ═══════════════════════ SIDEBAR ═══════════════════════ -->
+<aside class="fixed left-0 h-full w-[240px] bg-surface-container-low flex flex-col border-r border-outline-variant py-6 z-20">
+  <div class="px-6 mb-6">
+    <div class="mb-6">
+      <h1 class="text-headline-md font-bold text-primary tracking-tight">NEPSE WATCH</h1>
+      <p class="text-body-sm text-secondary mt-1" id="sidebar-date">—</p>
+    </div>
+    <div class="border border-outline-variant rounded-lg p-4 text-center" id="sidebar-market-card">
+      <p class="text-label-caps text-secondary mb-1">NEPSE INDEX</p>
+      <p class="text-display-lg-mobile text-primary" id="sidebar-idx">—</p>
+      <p class="text-body-sm text-on-surface-variant mt-1" id="sidebar-chg">—</p>
+    </div>
+  </div>
+
+  <nav class="flex-1 overflow-y-auto px-4 space-y-0.5">
+    <div class="px-2 pb-2 pt-2">
+      <p class="text-label-caps text-outline">ANALYSIS</p>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded active cursor-pointer" data-view="overview">
+      <span class="material-symbols-outlined mr-3 text-[20px]" style="font-variation-settings:'FILL' 1;">dashboard</span>
+      <span class="text-body-md flex-1">Overview</span>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="buy">
+      <span class="material-symbols-outlined mr-3 text-[20px]">trending_up</span>
+      <span class="text-body-md flex-1">Buy Watchlist</span>
+      <span class="bg-surface-variant text-secondary text-[11px] font-semibold px-2 py-0.5 rounded" id="buy-badge">—</span>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="sell">
+      <span class="material-symbols-outlined mr-3 text-[20px]">trending_down</span>
+      <span class="text-body-md flex-1">Sell Watchlist</span>
+      <span class="bg-surface-variant text-secondary text-[11px] font-semibold px-2 py-0.5 rounded" id="sell-badge">—</span>
+    </div>
+    <div class="px-2 pb-2 pt-5">
+      <p class="text-label-caps text-outline">RESEARCH</p>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="deepdive">
+      <span class="material-symbols-outlined mr-3 text-[20px]">description</span>
+      <span class="text-body-md">Deep Dive Report</span>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="broker">
+      <span class="material-symbols-outlined mr-3 text-[20px]">analytics</span>
+      <span class="text-body-md">Broker Analysis</span>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="performance">
+      <span class="material-symbols-outlined mr-3 text-[20px]">show_chart</span>
+      <span class="text-body-md">Price Performance</span>
+    </div>
+    <div class="px-2 pb-2 pt-5">
+      <p class="text-label-caps text-outline">DATA</p>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="allstocks">
+      <span class="material-symbols-outlined mr-3 text-[20px]">table_chart</span>
+      <span class="text-body-md">All Stocks Table</span>
+    </div>
+    <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="flowdata">
+      <span class="material-symbols-outlined mr-3 text-[20px]">swap_horiz</span>
+      <span class="text-body-md">Acc / Dist Flows</span>
+    </div>
+  </nav>
+
+  <div class="px-6 mt-auto pt-4 border-t border-outline-variant mx-4">
+    <p class="text-[10px] text-outline leading-tight" id="sidebar-generated">generated —</p>
+  </div>
+</aside>
+
+<!-- ═══════════════════════ MAIN ═══════════════════════ -->
+<div class="ml-[240px] flex-1 flex flex-col min-w-0 bg-surface">
+  <header class="sticky top-0 bg-surface border-b border-outline-variant flex justify-between items-center w-full h-14 px-margin-page z-10">
+    <h2 class="text-headline-md text-primary font-semibold" id="topbar-title">Overview</h2>
+    <p class="text-body-sm text-secondary" id="topbar-source">—</p>
+  </header>
+
+  <main class="flex-1 w-full max-w-[1440px] mx-auto p-margin-page overflow-x-hidden">
+    <div class="space-y-12 pb-12">
+
+      <!-- ── VIEW: Overview ───────────────────────────── -->
+      <div id="view-overview" class="page active">
+        <div class="section-divider">
+          <span class="text-label-caps text-outline tracking-wider">MARKET SNAPSHOT</span>
+          <div class="line"></div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-grid mb-12" id="overview-metrics"></div>
+
+        <div class="section-divider">
+          <span class="text-label-caps text-outline tracking-wider">AI MARKET COMMENT</span>
+          <div class="line"></div>
+        </div>
+        <div class="bg-white border border-outline-variant p-inset-card rounded-lg mb-12">
+          <p class="text-body-md text-on-surface leading-relaxed" id="overview-comment"></p>
+        </div>
+
+        <div class="section-divider">
+          <span class="text-label-caps text-outline tracking-wider">SECTOR SENTIMENT</span>
+          <div class="line"></div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-grid mb-12" id="overview-sentiment"></div>
+
+        <div class="section-divider">
+          <span class="text-label-caps text-outline tracking-wider">ACTION SUMMARY</span>
+          <div class="line"></div>
+        </div>
+        <div id="overview-action-table"></div>
+      </div>
+
+      <!-- ── VIEW: Buy Watchlist ──────────────────────── -->
+      <div id="view-buy" class="page">
+        <div class="breadcrumb">Watchlist → <span>Buy Candidates</span></div>
+        <div class="space-y-gutter-grid" id="buy-stock-grid"></div>
+      </div>
+
+      <!-- ── VIEW: Sell Watchlist ─────────────────────── -->
+      <div id="view-sell" class="page">
+        <div class="breadcrumb">Watchlist → <span>Sell Candidates</span></div>
+        <div class="space-y-gutter-grid" id="sell-stock-grid"></div>
+      </div>
+
+      <!-- ── VIEW: Deep Dive ──────────────────────────── -->
+      <div id="view-deepdive" class="page">
+        <div class="breadcrumb">Research → <span>Deep Dive Report</span></div>
+        <div class="bg-white border border-outline-variant p-inset-card rounded-lg max-w-[900px] text-body-md text-on-surface leading-relaxed" id="deepdive-body"></div>
+      </div>
+
+      <!-- ── VIEW: Broker Analysis ────────────────────── -->
+      <div id="view-broker" class="page">
+        <div class="breadcrumb">Research → <span>Broker Analysis</span></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">TOP HOLDER SUMMARY (MONTH RANGE)</span><div class="line"></div></div>
+        <div id="broker-holders-table" class="mb-12"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">TODAY'S NET FLOW BY BROKER</span><div class="line"></div></div>
+        <div id="broker-net-flow" class="mb-12"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">ACCUMULATION VS DISTRIBUTION FLOWS</span><div class="line"></div></div>
+        <div id="broker-acc-dist"></div>
+      </div>
+
+      <!-- ── VIEW: Price Performance ──────────────────── -->
+      <div id="view-performance" class="page">
+        <div class="breadcrumb">Research → <span>Price Performance</span></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">RETURN COMPARISON</span><div class="line"></div></div>
+        <div class="max-w-[900px]">
+          <div class="flex gap-1 mb-stack-md" id="perf-tabs">
+            <div class="range-tab active" data-period="today_return">Day</div>
+            <div class="range-tab" data-period="one_week_return">1W</div>
+            <div class="range-tab" data-period="one_month_return">1M</div>
+            <div class="range-tab" data-period="three_month_return">3M</div>
+            <div class="range-tab" data-period="six_month_return">6M</div>
+            <div class="range-tab" data-period="one_year_return">1Y</div>
+            <div class="range-tab" data-period="two_year_return">2Y</div>
+            <div class="range-tab" data-period="five_year_return">5Y</div>
+          </div>
+          <div class="bg-white border border-outline-variant rounded-lg p-inset-card">
+            <div style="height:280px;"><canvas id="perf-chart"></canvas></div>
+          </div>
+        </div>
+        <div class="spacer"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">52-WEEK HIGH / LOW</span><div class="line"></div></div>
+        <div id="perf-52w-table" class="mb-12"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">FULL PERFORMANCE MATRIX</span><div class="line"></div></div>
+        <div id="perf-matrix"></div>
+      </div>
+
+      <!-- ── VIEW: All Stocks ─────────────────────────── -->
+      <div id="view-allstocks" class="page">
+        <div class="breadcrumb">Data → <span>All Stocks</span></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">COMPLETE WATCHLIST TABLE</span><div class="line"></div></div>
+        <div class="table-section" id="allstocks-table"></div>
+        <div class="spacer"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">FUNDAMENTALS COMPARISON</span><div class="line"></div></div>
+        <div class="table-section" id="fundamentals-table"></div>
+        <div class="spacer"></div>
+        <div class="section-divider"><span class="text-label-caps text-outline tracking-wider">RISK FLAGS</span><div class="line"></div></div>
+        <div id="risk-flags-section"></div>
+      </div>
+
+      <!-- ── VIEW: Flow Data ──────────────────────────── -->
+      <div id="view-flowdata" class="page">
+        <div class="breadcrumb">Data → <span>Accumulation / Distribution Flows</span></div>
+        <div id="flowdata-content"></div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+// EMBEDDED JSON DATA
+// ═══════════════════════════════════════════════════════
+const RAW = {"meta":{"analysis_date":"2026-05-21","nepse_index":2742.11,"nepse_change_pct":-0.45,"generated_at":"2026-05-22T06:44:31.286679","source":"AI analysis enriched with compiled + compact source data."},"ai_analysis":{"market_comment":"The NEPSE index slipped 0.45% to 2742.11 amid mixed institutional activity. Turnover was concentrated in AKJCL (₹177M), RIDI (₹150M), and BUNGAL (₹135M). Institutional posture is broadly cautious: while broker-wise accumulation lists show active buying in API, RIDI, and AKJCL, distribution lists reveal heavy selling in KBL, FMDBL, and NRN. The BUNGAL spike (+26.5% weekly) appears speculative given negative earnings. Hydro and banking sectors show mixed flows; hotels (BANDIPUR) and microfinance (FMDBL) face net distribution. Promoter unlock dates are not immediately risky for today's top stocks. The overall tone is defensive with select contrarian opportunities in API and RIDI.","sector_sentiment":{"strong_buying":["HYDROPOWER (API)"],"mixed_flows":["HYDROPOWER (AKJCL, RIDI, BUNGAL)","FINANCE (MFIL)","BANKING (KBL, SBI)"],"net_selling":["INVESTMENT (NRN)","MICROFINANCE (FMDBL)","HOTELS (BANDIPUR)"]},"deep_dive_report":"# Deep Dive Report — NEPSE May 21, 2026\n\n## 1. Market Overview & Flow Summary\nThe NEPSE index closed at 2742.11, down 0.45% from the previous session, reflecting cautious sentiment. Total market turnover was concentrated in the top 10 stocks, with AKJCL (₹177M), RIDI (₹150M), and BUNGAL (₹135M) leading activity. Institutional posture is defensive: while there is selective accumulation in API and RIDI, the majority of stocks experienced net distribution from top brokers. The banking sector (KBL, SBI) shows mixed flows, with heavy selling from broker 25 and broker 58, while hydro stocks (API, RIDI) attract modest buying. Dominant risks include high promoter lock-in expiry pressures (though not in today's top movers), extreme valuation in AKJCL (PE 164), and negative earnings in BUNGAL and BANDIPUR.\n\n## 2. Key Institutional Broker Behaviour\n**Broker 58** is the most influential by total hold_qty across all stocks (1-year range): it holds large positions in AKJCL (1.8M shares, +59.6% gain), RIDI (1.97M, +11.32%), and KBL (2.9M, -6.62%). Today, Broker 58 was a net seller in AKJCL (46,626 shares), SBI (241,813), FMDBL (145,908), and BUNGAL (23,482), while accumulating RIDI moderately. This suggests profit-booking in winners and panic or strategic exit in losers. **Broker 42** shows a split strategy: accumulating AKJCL and BANDIPUR but distributing SBI and BUNGAL. **Broker 44** is aggressively accumulating SBI (76,082 shares today, +23.4% of its buy portfolio) and API (91,153 shares today), indicating a bullish tilt toward select hydro and banking names. **Broker 25** stands out as a heavy distributor of KBL (359,529 shares, 48% of its today sell portfolio), likely a complete exit. Overall, the rotation pattern is: sell winners (AKJCL) and losers (KBL, SBI) alike, with only a few stocks (API, SBI) attracting fresh capital.\n\n## 3. Sector Rotation Analysis\n- **Hydropower**: 3 stocks (AKJCL, RIDI, BUNGAL) show net distribution from top brokers despite positive price moves; API is the lone accumulation candidate. The sector average PE is distorted by AKJCL's extreme 164 PE, while RIDI and API trade at 47 and 31 PE respectively. Rotation is mixed and not aligned with fundamentals—AKJCL's weak earnings are being sold, while API's strong growth is being bought.\n- **Banking**: KBL and SBI both face net selling pressure despite solid fundamentals (KBL PE 9.5, SBI PE 21.9). Broker 25's exit from KBL and Broker 58's sales in SBI suggest a sector-wide rotation out of banking into selected hydros.\n- **Investment**: NRN is a clear sell with all top holders in loss and heavy distribution.\n- **Hotels**: BANDIPUR is unprofitable and seeing broker exits.\n- **Finance**: MFIL is mixed but losing support from its largest holder.\n\nThe rotation does not align with sector fundamentals; rather, it appears driven by profit-booking and risk-off sentiment.\n\n## 4. Stock-by-Stock Deep Dive\n**[AKJCL]**\n- Flow: Hold_qty across ranges for top holders (broker 64) decreased from 2.2M (1-year) to 429k (3-month) to 36.9k (today). Dominant holders are selling heavily.\n- Broker Dynamics: Broker 58 sold 46,626 shares today, broker 34 sold 21,198, broker 41 sold 34,669. Gain_pct for top holders is +29.5% avg, so they are booking profits.\n- Price & Technical: LTP 375, day +1.65%, week +5.99%, month flat. 10.5% below 52-week high of 419.\n- Fundamentals: PE 164, EPS 2.28, ROE 2%, net profit ₹38k—extremely overvalued.\n- Promoter Risk: None.\n- Takeaway: Sell on strength, stop above 380.\n\n**[API]**\n- Flow: Broker 44 increased hold_qty from 42,517 in the weekly range to 91,153 in today's session, and the 1-year range shows a net long position of 3.37M shares with top holders averaging 6.59% gains. API trades just 2.7% below its 52-week high of ₹364.2 and only 0.17% down today, while weekly momentum remains positive at +1.55%, suggesting near-term support. The hydro company posted 86.29% YoY profit growth with a PE of 30.9 and ROE of 10%, which are reasonable for a growth stock. Key risk is its proximity to the 52-week high; a broad market pullback could trigger profit-taking from brokers 34 and 66.\n\n**[RIDI]**\n- Flow: Broker 58 hold_qty 1.97M (1-year) positive, but weekly hold_qty decreased from 70.9k to 72.3k (today slight increase). Broker 64 and 62 accumulating.\n- Broker Dynamics: Mixed; broker 44 distributed 28,415 shares today (21.67% of its sell portfolio) while broker 64 accumulated 72,343 shares.\n- Price & Technical: LTP 357, day +0.82%, week +3.48%, month +2.29%. 6% below 52-week high of 380.\n- Fundamentals: PE 47.1, EPS 7.58, ROE 8%, YoY growth 1,239%—impressive turnaround.\n- Promoter Risk: None.\n- Takeaway: Accumulate near 340-345, target 380, stop below 330.\n\n**[BUNGAL]**\n- Flow: Broker 41 hold_qty 45k (1-year) but today bought 42,666 shares. However, broker 58 sold 23,482, broker 42 sold 11,014.\n- Broker Dynamics: Heavy buying by broker 41 (52.92% of its buy) vs selling by multiple others.\n- Price & Technical: LTP 746, day +9.26%, week +26.48%. 4.4% below 52-week high of 780—speculative spike.\n- Fundamentals: Negative EPS, negative net profit, PB 8.81. No fundamental support.\n- Takeaway: Avoid or sell into strength, likely to retrace below 600.\n\n**[NRN]**\n- Flow: All top holders in loss (avg -23.6%). Broker 58 sold 74,243 today.\n- Price & Technical: LTP 1375, day +0.36%, month -4.71%.\n- Fundamentals: PE 46.9, net profit negative.\n- Takeaway: Sell, avoid catching falling knife.\n\n**[FMDBL]**\n- Flow: Extremely concentrated in broker 58 (79.7%), who sold 145,908 today.\n- Price & Technical: LTP 792, day -1.49%.\n- Fundamentals: PE 60.9, ROE 10%, YoY growth 61%, but negative flow.\n- Takeaway: Sell; whale risk is too high.\n\n**[BANDIPUR]**\n- Flow: All top holders in loss (avg -12.2%). Broker 45 sold 7,933, broker 40 sold 5,665 today.\n- Price & Technical: LTP 860, day +1.3%.\n- Fundamentals: Negative EPS, negative net profit.\n- Takeaway: Sell; unprofitable with no institutional support.\n\n**[KBL]**\n- Flow: Broker 58 hold 2.9M (1-year) but with -6.62% loss. Broker 25 sold 359,529 today.\n- Price & Technical: LTP 216.7, day -1.32%. 12% below 52-week high, 23% above low.\n- Fundamentals: PE 9.5 (cheap), ROE 16%, YoY growth 1,361%—fundamentally sound.\n- Takeaway: Hold/wait for distribution to abate; buy on panic dips below 200.\n\n**[MFIL]**\n- Flow: Broker 43 reduced position significantly; broker 16 bought 8,349 today.\n- Price & Technical: LTP 805, day -0.61%. 10.6% below 52-week high.\n- Fundamentals: PE 30, ROE 15%, YoY growth 28%—solid.\n- Takeaway: Accumulate on weakness below 780, target 850, stop below 750.\n\n**[SBI]**\n- Flow: Broker 58 sold 241,813 but broker 44 bought 76,082. Net distribution.\n- Price & Technical: LTP 398.5, day -0.35%. 9.4% below 52-week high, only 10.5% above low.\n- Fundamentals: PE 21.9, ROE 10%, YoY growth 21%—reasonable.\n- Takeaway: Hold at current levels; buy if break above 410 with volume.\n\n## 5. Contrarian & Opportunity Signals\n- **API**: Accumulation is accelerating while the stock is only 2.7% below 52-week high, but the strong YoY growth justifies premium. Entry on dips to 340 offers a good risk/reward.\n- **KBL**: Despite heavy distribution, its PE of 9.5 and ROE 16% make it a value trap—but if broker 25's selling exhausts, a sharp rebound is possible. Monitor for stabilisation at 210.\n- **RIDI**: Steady accumulation from broker 64/62 despite broker 44's selling creates a buying opportunity at the week's low of 345.\n\n## 6. Promoter Lock Watch\nNone of the 10 stocks in today's market snapshot appear in the promoter lock data. However, other stocks like CITY (lock ended May 19, 2026), MEL (May 14, 2026), and IHL (May 10, 2026) have recently unlocked. These are not in today's top turnover but could face supply pressure. Upcoming locks: ULHC (Aug 14, 2026), KBSH (Jul 23, 2026), GCIL (Jul 16, 2026). No immediate risk for today's movers.\n\n## 7. Summary Action Table\n| Category | Symbols | One-line Rationale |\n|---|---|---|\n| Strong Buy on Dips | API, RIDI | Accelerating accumulation, strong growth, pullbacks to support offer safe entries. |\n| Accumulate | MFIL, KBL | Good fundamentals but mixed flows; accumulate near technical support levels. |\n| Hold / Watch | SBI | Balanced selling/buying; wait for breakout above 410 or breakdown below 390. |\n| Sell / Avoid | AKJCL, NRN, FMDBL, BANDIPUR, BUNGAL | Heavy distribution, negative earnings or extreme valuations; avoid or sell into strength. |\n\n*End of Report*","buy":[{"rank":1,"symbol":"API","sector":"HYDROPOWER","confidence":"Medium","flow_strength":"Moderate","accumulation_trend":"accelerating","hold_trend":"increasing","flow_summary":{"buying_broker_count":10,"holding_concentration_pct":46.0,"top_holders":[{"broker_id":44,"hold_qty":3372951,"gain_pct":14.42},{"broker_id":34,"hold_qty":1055152,"gain_pct":5.58},{"broker_id":66,"hold_qty":874480,"gain_pct":2.9}],"avg_gain_pct":6.59},"price":{"ltp":354.4,"day_change_pct":-0.17,"week_change_pct":1.55,"month_change_pct":null,"dist_from_52w_high_pct":-2.69,"dist_from_52w_low_pct":43.07},"fundamentals":{"eps":11.48,"pe":30.9,"book_value":115.3244405,"roe":0.1,"net_profit":658546.633,"market_cap":22609742564.8,"yoy_growth":86.29},"promoter_lock":null,"reason":"Broker 44 has been aggressively accumulating API, with hold_qty surging from 42,517 in the weekly range to 91,153 in today's session, and the 1-year range shows a net long position of 3.37M shares with top holders averaging 6.59% gains. API trades just 2.7% below its 52-week high of ₹364.2 and only 0.17% down today, while weekly momentum remains positive at +1.55%, suggesting near-term support. The hydro company posted 86.29% YoY profit growth with a PE of 30.9 and ROE of 10%, which are reasonable for a growth stock. Key risk is its proximity to the 52-week high; a broad market pullback could trigger profit-taking from brokers 34 and 66.","price_context":"At ₹354.4, API is only 2.7% below its 52-week high of ₹364.2 and 43% above its low of ₹247.71, indicating strong upward momentum but limited upside room. Today's session turnover of ₹82.8M is moderate, though weekly turnover of ₹330M signals healthy liquidity.","fundamental_rating":"PE of 30.9 falls in the 'reasonable' range (20-30 is reasonable, >30 is pricey, so this is on the higher side), but ROE of 10% is 'good' and YoY growth of 86% justifies some premium.","risk_assessment":"Broker 44 holds a dominant 46% of total long positions, creating a whale risk; any reversal by broker 44 could pressure the stock. Additionally, the 52-week high zone may act as resistance, and daily sell-side activity from brokers 45 and 41 needs monitoring.","risk_flags":["near_52w_high","single_broker_dominance","mixed_flows"]}],"sell":[{"rank":1,"symbol":"AKJCL","sector":"HYDROPOWER","confidence":"High","flow_strength":"Negative","distribution_trend":"accelerating","hold_trend":"decreasing","flow_summary":{"buying_broker_count":10,"holding_concentration_pct":34.8,"top_holders":[{"broker_id":64,"hold_qty":2197561,"gain_pct":32.3},{"broker_id":58,"hold_qty":1828877,"gain_pct":59.6},{"broker_id":60,"hold_qty":542564,"gain_pct":27.9}],"avg_gain_pct":29.5},"price":{"ltp":375.0,"day_change_pct":1.65,"week_change_pct":5.99,"month_change_pct":0.0,"dist_from_52w_high_pct":-10.5,"dist_from_52w_low_pct":116.76},"fundamentals":{"eps":2.28,"pe":164.1,"book_value":92.4236015,"roe":0.02,"net_profit":38335.96,"market_cap":7500000000.0,"yoy_growth":13.82},"promoter_lock":null,"reason":"Despite a strong price rally (+26.5% weekly), AKJCL's institutional flow is overwhelmingly negative: broker 64's hold_qty has collapsed from 2.2M (1-year) to 429k (3-month) to 24k (today), while broker 58 sold 46,626 shares today at an average of ₹346.3, booking profits. With a PE of 164.1 and ROE of 2%, fundamentals are extremely weak.","price_context":"At ₹375, AKJCL is 10.5% below its 52-week high of ₹419 and 117% above its low of ₹173. Today's turnover of ₹177M is the highest among all stocks, but this could be attributed to heavy distribution.","fundamental_rating":"PE of 164.1 is 'extremely expensive', ROE of 2% is 'weak', and YoY growth of 13.82% is modest.","risk_assessment":"Top holders broker 64 and 58 are sitting on gains of 32-59% and have been reducing positions steadily.","risk_flags":["heavy_distribution","negative_momentum","high_pe_risk","price_divergence"]}]}};
+const ACTION_ROWS = [];
+
+// ═══════════════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════════════
+const fmt = {
+  num: (v, dec=2) => v == null ? '—' : Number(v).toLocaleString('en-IN', {minimumFractionDigits:dec, maximumFractionDigits:dec}),
+  pct: (v, dec=2) => v == null ? '—' : (v>=0?'+':'')+Number(v).toFixed(dec)+'%',
+  currency: (v) => v == null ? '—' : '₹'+Number(v).toLocaleString('en-IN',{maximumFractionDigits:0}),
+  large: (v) => {
+    if(v==null) return '—';
+    if(Math.abs(v)>=1e9) return '₹'+(v/1e9).toFixed(2)+'B';
+    if(Math.abs(v)>=1e6) return '₹'+(v/1e6).toFixed(2)+'M';
+    if(Math.abs(v)>=1e3) return '₹'+(v/1e3).toFixed(1)+'K';
+    return '₹'+v;
+  },
+  qty: (v) => {
+    if(v==null) return '—';
+    if(Math.abs(v)>=1e6) return (v/1e6).toFixed(2)+'M';
+    if(Math.abs(v)>=1e3) return (v/1e3).toFixed(1)+'K';
+    return v;
+  }
+};
+
+const clr = {
+  val: (v) => v == null ? '' : v >= 0 ? 'pos' : 'neg',
+  bg: (v) => v == null ? '' : v >= 0 ? 'green-custom' : 'red-custom',
+};
+
+function tag(label, type='neutral') {
+  return '<span class="tag tag-'+type+'">'+label+'</span>';
+}
+
+function confidenceTag(c) {
+  const m = {High:'high', Medium:'medium', Low:'low'};
+  return tag(c, m[c]||'neutral');
+}
+
+function flagTag(f) {
+  const labels = {
+    near_52w_high:'Near 52W High',single_broker_dominance:'Single Broker Dom.',
+    mixed_flows:'Mixed Flows',heavy_distribution:'Heavy Distribution',
+    negative_momentum:'Neg. Momentum',high_pe_risk:'High PE',
+    price_divergence:'Price Divergence',negative_net_profit:'Neg. Net Profit',
+    low_conviction:'Low Conviction',promoter_unlock_soon:'Promoter Unlock',
+    speculative_spike:'Spec. Spike',whale_exit_risk:'Whale Exit',
+    extreme_concentration:'Extreme Conc.',no_fundamentals:'No Fundamentals',
+    negative_earnings:'Neg. Earnings',broker_full_exit:'Full Broker Exit',
+    whale_selling:'Whale Selling',near_52w_low:'Near 52W Low',
+    negative_month_return:'Neg. Month Ret.',decelerating_accumulation:'Decel. Accum.',
+    single_broker_exit:'Single Broker Exit',
+  };
+  return tag(labels[f]||f.replace(/_/g,' '), 'high');
+}
+
+function trendArrow(t) {
+  const arrows = {accelerating:'▲▲',increasing:'▲',steady:'→',decelerating:'▼',decreasing:'▼▼',mixed:'⇅'};
+  return arrows[t]||t||'—';
+}
+
+function sparkBar(val, max, color) {
+  color = color || '#d0e1fb';
+  const pct = Math.min(100, Math.abs(val)/max*100);
+  return '<div class="perf-bar-track"><div class="perf-bar-fill" style="width:'+pct+'%;background:'+color+'"></div></div>';
+}
+
+// ═══════════════════════════════════════════════════════
+// SIDEBAR INIT
+// ═══════════════════════════════════════════════════════
+function initSidebar() {
+  const meta = RAW.meta;
+  document.getElementById('sidebar-date').textContent = meta.analysis_date;
+  document.getElementById('sidebar-idx').textContent = fmt.num(meta.nepse_index);
+  const chgEl = document.getElementById('sidebar-chg');
+  chgEl.textContent = fmt.pct(meta.nepse_change_pct) + ' today';
+  chgEl.className = 'text-body-sm text-on-surface-variant mt-1 ' + clr.val(meta.nepse_change_pct);
+  // Color the NEPSE index card based on market direction
+  const card = document.getElementById('sidebar-market-card');
+  if (card && meta.nepse_change_pct != null) {
+    if (meta.nepse_change_pct >= 0) {
+      card.style.background = '#dcfce7';
+      card.style.borderColor = '#bbf7d0';
+    } else {
+      card.style.background = '#fee2e2';
+      card.style.borderColor = '#fecaca';
+    }
+  }
+  document.getElementById('buy-badge').textContent = RAW.ai_analysis.buy.length;
+  document.getElementById('sell-badge').textContent = RAW.ai_analysis.sell.length;
+  const gen = new Date(meta.generated_at);
+  document.getElementById('sidebar-generated').textContent = 'gen ' + gen.toISOString().slice(0,16).replace('T',' ');
+}
+
+// ═══════════════════════════════════════════════════════
+// NAV ROUTING
+// ═══════════════════════════════════════════════════════
+const viewTitles = {
+  overview:'Overview', buy:'Buy Watchlist', sell:'Sell Watchlist',
+  deepdive:'Deep Dive Report', broker:'Broker Analysis',
+  performance:'Price Performance', allstocks:'All Stocks Table', flowdata:'Acc / Dist Flows'
+};
+
+let currentView = 'overview';
+let perfChart = null;
+
+function navigate(view) {
+  document.querySelectorAll('.nav-link').forEach(el => {
+    if (el.dataset.view === view) el.classList.add('active');
+    else el.classList.remove('active');
+  });
+  document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === 'view-'+view));
+  document.getElementById('topbar-title').textContent = viewTitles[view]||view;
+  document.getElementById('topbar-source').textContent = RAW.meta.source;
+  currentView = view;
+  if (view === 'performance') drawPerfChart('today_return');
+}
+
+document.querySelectorAll('.nav-link').forEach(el => el.addEventListener('click', () => navigate(el.dataset.view)));
+
+// ═══════════════════════════════════════════════════════
+// ALL STOCKS — combined list
+// ═══════════════════════════════════════════════════════
+const allStocks = []
+  .concat((RAW.ai_analysis.buy||[]).map(s=>({...s,side:'buy'})))
+  .concat((RAW.ai_analysis.sell||[]).map(s=>({...s,side:'sell'})));
+
+// ═══════════════════════════════════════════════════════
+// VIEW: OVERVIEW
+// ═══════════════════════════════════════════════════════
+function buildOverview() {
+  const meta = RAW.meta;
+  const ai = RAW.ai_analysis;
+  const metrics = [
+    {label:'NEPSE INDEX',value:fmt.num(meta.nepse_index),sub:fmt.pct(meta.nepse_change_pct)+' today',cls:clr.val(meta.nepse_change_pct)},
+    {label:'BUY CANDIDATES',value:ai.buy.length,sub:'stocks on buy list',cls:''},
+    {label:'SELL CANDIDATES',value:ai.sell.length,sub:'stocks on sell list',cls:'neg'},
+    {label:'ANALYSIS DATE',value:meta.analysis_date,sub:'generated '+meta.generated_at.slice(11,16),cls:''},
+  ];
+  document.getElementById('overview-metrics').innerHTML = metrics.map(m=>`
+    <div class="bg-white border border-outline-variant p-inset-card rounded-lg">
+      <h3 class="text-label-caps text-secondary mb-2 uppercase tracking-wider">${m.label}</h3>
+      <div class="text-display-lg text-primary mb-1 ${m.cls}">${m.value}</div>
+      <div class="text-body-sm text-on-surface-variant">${m.sub}</div>
+    </div>
+  `).join('');
+  document.getElementById('overview-comment').textContent = ai.market_comment||'';
+  const ss = ai.sector_sentiment||{};
+  document.getElementById('overview-sentiment').innerHTML = `
+    <div class="bg-green-50 border border-green-200 p-inset-card rounded-lg">
+      <div class="flex items-center mb-4">
+        <div class="w-1.5 h-1.5 rounded-full bg-green-600 mr-2"></div>
+        <h3 class="text-label-caps text-green-700 uppercase tracking-wider">STRONG BUYING</h3>
+      </div>
+      <ul class="space-y-0">
+        ${(ss.strong_buying||[]).map((s,i,a)=>i===a.length-1?
+          '<li class="py-3 text-table-data text-on-surface">'+s+'</li>' :
+          '<li class="border-b border-surface-variant py-3 text-table-data text-on-surface">'+s+'</li>').join('')}
+      </ul>
+    </div>
+    <div class="bg-amber-50 border border-amber-200 p-inset-card rounded-lg">
+      <div class="flex items-center mb-4">
+        <div class="w-1.5 h-1.5 rounded-full bg-amber-500 mr-2"></div>
+        <h3 class="text-label-caps text-amber-700 uppercase tracking-wider">MIXED FLOWS</h3>
+      </div>
+      <ul class="space-y-0">
+        ${(ss.mixed_flows||[]).map((s,i,a)=>i===a.length-1?
+          '<li class="py-3 text-table-data text-on-surface">'+s+'</li>' :
+          '<li class="border-b border-surface-variant py-3 text-table-data text-on-surface">'+s+'</li>').join('')}
+      </ul>
+    </div>
+    <div class="bg-red-50 border border-red-200 p-inset-card rounded-lg">
+      <div class="flex items-center mb-4">
+        <div class="w-1.5 h-1.5 rounded-full bg-red-600 mr-2"></div>
+        <h3 class="text-label-caps text-red-700 uppercase tracking-wider">NET SELLING</h3>
+      </div>
+      <ul class="space-y-0">
+        ${(ss.net_selling||[]).map((s,i,a)=>i===a.length-1?
+          '<li class="py-3 text-table-data text-on-surface">'+s+'</li>' :
+          '<li class="border-b border-surface-variant py-3 text-table-data text-on-surface">'+s+'</li>').join('')}
+      </ul>
+    </div>`;
+  if(ACTION_ROWS.length) {
+    const colors = ['text-green-700','text-green-600','text-amber-700','text-red-700'];
+    document.getElementById('overview-action-table').innerHTML = `
+      <div class="table-section"><table>
+        <thead><tr>
+          <th>CATEGORY</th><th>SYMBOLS</th><th>RATIONALE</th>
+        </tr></thead>
+        <tbody>${ACTION_ROWS.map((r,i)=>`
+          <tr>
+            <td class="text-body-sm font-semibold ${colors[i%4]}">${r.cat}</td>
+            <td class="text-body-sm text-on-surface">${r.symbols}</td>
+            <td class="text-body-sm text-on-surface-variant">${r.rationale}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>`;
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// BUILD STOCK CARD
+// ═══════════════════════════════════════════════════════
+function buildStockCard(stock, side) {
+  const p = stock.price||{};
+  const f = stock.fundamentals||{};
+  const fs = stock.flow_summary||{};
+  const sd = stock._source_data||{};
+  const pp = sd.price_performance||{};
+  const fin = sd.financials||{};
+  const ms = sd.market_snapshot||{};
+  const w52 = sd.week_52_high_low||{};
+  const trendKey = side==='buy' ? stock.accumulation_trend : stock.distribution_trend;
+  const isBuy = side === 'buy';
+
+  const perfPeriods = [
+    {k:'today_return',label:'1D'},{k:'one_week_return',label:'1W'},
+    {k:'one_month_return',label:'1M'},{k:'three_month_return',label:'3M'},
+    {k:'six_month_return',label:'6M'},{k:'one_year_return',label:'1Y'},
+    {k:'two_year_return',label:'2Y'},{k:'five_year_return',label:'5Y'}
+  ];
+  const vals = perfPeriods.map(pr=>Math.abs(pp[pr.k]||0));
+  vals.push(10);
+  const perfMax = Math.max.apply(null, vals);
+
+  const holdersHTML = (fs.top_holders||[]).map(h=>`
+    <div style="display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid #e0e3e5;font-size:13px">
+      <span class="broker-id" style="width:80px">Broker ${h.broker_id}</span>
+      <span style="flex:1;color:#191c1e">${fmt.qty(h.hold_qty)} shares</span>
+      <span class="${clr.val(h.gain_pct)}" style="font-weight:500">${fmt.pct(h.gain_pct,2)}</span>
+    </div>
+  `).join('');
+
+  const msToday = ms.today||{};
+  const msWeekly = ms.weekly||{};
+  const mktPos = sd.market_position||{};
+  const accToday = (sd.accumulation||{}).today||[];
+  const distToday = (sd.distribution||{}).today||[];
+  const riskHTML = (stock.risk_flags||[]).map(flagTag).join(' ');
+
+  return `<div class="stock-card">
+    <div class="flex items-start gap-4 p-inset-card border-b border-outline-variant">
+      <div style="width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:${isBuy?'#dcfce7':'#fee2e2'};color:${isBuy?'#16a34a':'#dc2626'}">${stock.rank}</div>
+      <div class="flex-1">
+        <div class="text-headline-md text-primary">${stock.symbol}</div>
+        <div class="text-label-caps text-secondary mt-1">${stock.sector}</div>
+      </div>
+      <div class="text-right">
+        <div class="text-display-lg-mobile text-primary">₹${fmt.num(p.ltp,1)}</div>
+        <div class="text-body-sm ${clr.val(p.day_change_pct)}">${fmt.pct(p.day_change_pct)} today</div>
+      </div>
+    </div>
+    <div class="p-inset-card">
+      <div class="flex flex-wrap gap-2 mb-3">
+        ${isBuy?tag('BUY','buy'):tag('SELL','sell')} ${confidenceTag(stock.confidence)} ${tag(stock.flow_strength, isBuy?'medium':'high')}
+        ${mktPos.is_top_gainer?tag('Top Gainer','buy'):''} ${mktPos.is_top_loser?tag('Top Loser','sell'):''}
+      </div>
+      <div class="grid grid-cols-3 gap-3 mb-4">
+        <div class="bg-surface-container-low rounded-lg p-3">
+          <div class="text-label-caps text-secondary mb-1">Week %</div>
+          <div class="text-table-data ${clr.val(p.week_change_pct)}">${fmt.pct(p.week_change_pct,2)}</div>
+        </div>
+        <div class="bg-surface-container-low rounded-lg p-3">
+          <div class="text-label-caps text-secondary mb-1">vs 52W High</div>
+          <div class="text-table-data ${clr.val(p.dist_from_52w_high_pct)}">${fmt.pct(p.dist_from_52w_high_pct,1)}</div>
+        </div>
+        <div class="bg-surface-container-low rounded-lg p-3">
+          <div class="text-label-caps text-secondary mb-1">vs 52W Low</div>
+          <div class="text-table-data pos">+${fmt.num(p.dist_from_52w_low_pct,1)}%</div>
+        </div>
+      </div>
+      ${w52.high||w52.low?`<div class="bg-surface-container-low rounded-lg p-3 mb-4">
+        <div class="text-label-caps text-secondary mb-2">52-Week Range</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span style="font-size:12px;color:#dc2626">₹${fmt.num(w52.low,0)}</span>
+          <div style="flex:1;height:4px;background:#e0e3e5;border-radius:2px;position:relative">
+            ${w52.high&&w52.low&&p.ltp?`<div style="position:absolute;left:${Math.min(100,Math.max(0,((p.ltp-w52.low)/(w52.high-w52.low)*100)))}%;top:-3px;width:4px;height:10px;background:#505f76;border-radius:2px;transform:translateX(-50%)"></div>`:''}
+          </div>
+          <span style="font-size:12px;color:#16a34a">₹${fmt.num(w52.high,0)}</span>
+        </div>
+      </div>`:''}
+      <div class="text-label-caps text-secondary mb-3">FUNDAMENTALS</div>
+      <div class="grid grid-cols-3 gap-3 mb-4">
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">PE</div><div class="text-table-data">${fmt.num(f.pe,1)}</div></div>
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">EPS</div><div class="text-table-data">₹${fmt.num(f.eps,2)}</div></div>
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">ROE</div><div class="text-table-data">${f.roe!=null?(f.roe*100).toFixed(1)+'%':'—'}</div></div>
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">YoY Growth</div><div class="text-table-data ${clr.val(f.yoy_growth)}">${fmt.pct(f.yoy_growth,1)}</div></div>
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">Book Val.</div><div class="text-table-data">₹${fmt.num(f.book_value,1)}</div></div>
+        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">Net Profit</div><div class="text-table-data">${fmt.large(f.net_profit)}</div></div>
+      </div>
+      <div class="flex flex-wrap gap-3 mb-4" style="font-size:13px">
+        <div class="bg-surface-container-low rounded-lg px-3 py-2">
+          <span class="text-secondary">${isBuy?'Accum':'Distrib'} Trend: </span>
+          <span class="${isBuy?'pos':'neg'} font-semibold">${trendArrow(trendKey)} ${trendKey||'—'}</span>
+        </div>
+        <div class="bg-surface-container-low rounded-lg px-3 py-2">
+          <span class="text-secondary">Hold: </span>
+          <span class="${stock.hold_trend==='increasing'?'pos':stock.hold_trend==='decreasing'?'neg':'neutral-color'} font-semibold">${trendArrow(stock.hold_trend)} ${stock.hold_trend||'—'}</span>
+        </div>
+        <div class="bg-surface-container-low rounded-lg px-3 py-2">
+          <span class="text-secondary">Buyers: </span>
+          <span class="text-primary font-semibold">${fs.buying_broker_count}</span>
+        </div>
+      </div>
+      ${riskHTML?`<div class="flex flex-wrap gap-2 mb-4">${riskHTML}</div>`:''}
+      <div class="text-label-caps text-secondary mb-3">TOP HOLDERS (MONTH)</div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:#75777d;margin-bottom:8px">
+        <span>Concentration: <b class="text-primary">${fs.holding_concentration_pct}%</b></span>
+        <span>Avg Gain: <b class="${clr.val(fs.avg_gain_pct)}">${fmt.pct(fs.avg_gain_pct)}</b></span>
+      </div>
+      <div class="mb-4">${holdersHTML}</div>
+      <div class="accordion">
+        <div class="accordion-head" onclick="toggleAcc(this)"><span>PRICE PERFORMANCE</span><span class="acc-arrow">▶</span></div>
+        <div class="accordion-body">
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${perfPeriods.map(pr=>{
+              const v = pp[pr.k];
+              const isPos = v >= 0;
+              return `<div style="display:flex;align-items:center;gap:8px">
+                <div style="font-size:11px;color:#75777d;width:52px;text-align:right">${pr.label}</div>
+                ${sparkBar(v||0, perfMax, isPos?'#16a34a':'#dc2626')}
+                <div style="font-size:11px;width:45px;text-align:right;font-weight:500" class="${clr.val(v)}">${fmt.pct(v,2)}</div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="accordion">
+        <div class="accordion-head" onclick="toggleAcc(this)"><span>AI RATIONALE</span><span class="acc-arrow">▶</span></div>
+        <div class="accordion-body">
+          <div class="text-label-caps text-secondary mb-1">Reason</div>
+          <div class="text-body-sm text-on-surface leading-relaxed mb-4">${stock.reason}</div>
+          <div class="text-label-caps text-secondary mb-1">Price Context</div>
+          <div class="text-body-sm text-on-surface leading-relaxed mb-4">${stock.price_context}</div>
+          <div class="text-label-caps text-secondary mb-1">Fundamental Rating</div>
+          <div class="text-body-sm text-on-surface leading-relaxed mb-4">${stock.fundamental_rating}</div>
+          <div class="text-label-caps text-secondary mb-1">Risk Assessment</div>
+          <div class="text-body-sm text-on-surface leading-relaxed">${stock.risk_assessment}</div>
+          ${stock.promoter_lock?`<div class="text-label-caps text-secondary mt-4 mb-1">Promoter Lock</div><div class="text-body-sm text-on-surface">${JSON.stringify(stock.promoter_lock)}</div>`:''}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function toggleAcc(head) {
+  const body = head.nextElementSibling;
+  const arrow = head.querySelector('.acc-arrow');
+  if(body && arrow) {
+    body.classList.toggle('open');
+    arrow.classList.toggle('open');
+  }
+}
+
+function buildBuyWatchlist() {
+  document.getElementById('buy-stock-grid').innerHTML =
+    (RAW.ai_analysis.buy||[]).map(s => buildStockCard(s,'buy')).join('');
+}
+
+function buildSellWatchlist() {
+  document.getElementById('sell-stock-grid').innerHTML =
+    (RAW.ai_analysis.sell||[]).map(s => buildStockCard(s,'sell')).join('');
+}
+
+// ═══════════════════════════════════════════════════════
+// VIEW: DEEP DIVE
+// ═══════════════════════════════════════════════════════
+function buildDeepDive() {
+  const text = RAW.ai_analysis.deep_dive_report||'';
+  let html = text
+    .replace(/^# (.+)$/gm, '<h1 class="text-display-lg text-primary mb-6 pb-4" style="border-bottom:1px solid #e0e3e5">$1</h1>')
+    .replace(/^## (.+)$/gm, '<h2 class="text-headline-md text-primary mt-8 mb-4 uppercase tracking-wider">$1</h2>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-primary">$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/^- (.+)$/gm, '<li class="ml-4 mb-1">$1</li>')
+    .replace(/(<li.*<\/li>\n?)+/gs, m => '<ul class="my-3">'+m+'</ul>')
+    .replace(/\n\n/g, '</p><p>')
+    .replace(/^(?!<[huplt])(.+)$/gm, '<p class="mb-3">$1</p>')
+    .replace(/\|(.+)\|\n\|[-| :]+\|\n((?:\|.+\|\n?)+)/g, (match, header, rows) => {
+      const ths = header.split('|').filter(x=>x.trim()).map(x=>'<th class="text-label-caps text-secondary p-3 border border-outline-variant">'+x.trim()+'</th>').join('');
+      const trs = rows.trim().split('\n').map(row => {
+        const tds = row.split('|').filter(x=>x.trim()).map(x=>'<td class="text-body-sm text-on-surface p-3 border border-outline-variant">'+x.trim()+'</td>').join('');
+        return '<tr>'+tds+'</tr>';
+      }).join('');
+      return '<table class="w-full my-4 border-collapse"><thead><tr class="bg-surface-container-low">'+ths+'</tr></thead><tbody>'+trs+'</tbody></table>';
+    });
+  document.getElementById('deepdive-body').innerHTML = html;
+}
+
+// ═══════════════════════════════════════════════════════
+// VIEW: BROKER ANALYSIS
+// ═══════════════════════════════════════════════════════
+function buildBrokerAnalysis() {
+  const holdersMap = {};
+  allStocks.forEach(stock => {
+    (stock.flow_summary.top_holders||[]).forEach(h => {
+      const key = 'B'+h.broker_id;
+      holdersMap[key] = holdersMap[key]||{broker_id:h.broker_id,positions:[]};
+      holdersMap[key].positions.push({symbol:stock.symbol,hold_qty:h.hold_qty,gain_pct:h.gain_pct,side:stock.side});
+    });
+  });
+  const sorted = Object.values(holdersMap).sort((a,b)=>{
+    const tA = a.positions.reduce((s,p)=>s+(p.hold_qty||0),0);
+    const tB = b.positions.reduce((s,p)=>s+(p.hold_qty||0),0);
+    return tB-tA;
+  });
+  document.getElementById('broker-holders-table').innerHTML = '<div class="table-section"><table><thead><tr><th>BROKER</th><th>SYMBOLS</th><th>TOTAL HOLD QTY</th><th>POSITIONS</th><th>AVG GAIN</th></tr></thead><tbody>'
+    +sorted.map(h=>{
+      const t = h.positions.reduce((s,p)=>s+(p.hold_qty||0),0);
+      const ag = h.positions.reduce((s,p)=>s+(p.gain_pct||0),0)/h.positions.length;
+      return '<tr><td class="text-primary font-semibold">Broker '+h.broker_id+'</td><td>'+h.positions.map(p=>'<span style="color:'+(p.side==='buy'?'#16a34a':'#dc2626')+'">'+p.symbol+'</span>').join(' ')+'</td><td>'+fmt.qty(t)+'</td><td>'+h.positions.length+'</td><td class="'+clr.val(ag)+' font-semibold">'+fmt.pct(ag)+'</td></tr>';
+    }).join('')
+    +'</tbody></table></div>';
+
+  const netFlow = {};
+  allStocks.forEach(stock => {
+    const sd = stock._source_data||{};
+    ((sd.accumulation||{}).today||[]).forEach(a => {
+      const k = 'B'+a.broker_id;
+      netFlow[k] = netFlow[k]||{broker_id:a.broker_id,acc:0,dist:0};
+      netFlow[k].acc += a.quantity||0;
+    });
+    ((sd.distribution||{}).today||[]).forEach(d => {
+      const k = 'B'+d.broker_id;
+      netFlow[k] = netFlow[k]||{broker_id:d.broker_id,acc:0,dist:0};
+      netFlow[k].dist += d.quantity||0;
+    });
+  });
+  const nfArr = Object.values(netFlow).map(n=>({...n,net:n.acc-n.dist})).sort((a,b)=>b.net-a.net);
+  const maxNet = Math.max.apply(null, nfArr.map(n=>Math.abs(n.net)).concat([1]));
+  document.getElementById('broker-net-flow').innerHTML = '<div class="bg-white border border-outline-variant rounded-lg p-inset-card"><div class="table-section"><table><thead><tr><th>BROKER</th><th>ACCUMULATION</th><th>DISTRIBUTION</th><th>NET</th><th>FLOW BAR</th></tr></thead><tbody>'
+    +nfArr.map(n=>'<tr><td class="text-primary font-semibold">Broker '+n.broker_id+'</td><td class="pos">'+fmt.qty(n.acc)+'</td><td class="neg">'+fmt.qty(n.dist)+'</td><td class="'+clr.val(n.net)+' font-semibold">'+fmt.qty(n.net)+'</td><td style="min-width:160px">'+sparkBar(n.net,maxNet,n.net>=0?'#16a34a':'#dc2626')+'</td></tr>').join('')
+    +'</tbody></table></div></div>';
+
+  let adHTML = '';
+  allStocks.forEach(stock => {
+    const sd = stock._source_data||{};
+    const periods = ['today','1_week','2_week'];
+    adHTML += '<div class="mb-8"><div class="text-label-caps text-secondary mb-4">'+stock.symbol+' — '+stock.sector+'</div><div class="grid grid-cols-2 gap-4">';
+    ['accumulation','distribution'].forEach(type => {
+      const isAcc = type === 'accumulation';
+      const color = isAcc ? '#16a34a' : '#dc2626';
+      const label = isAcc ? '↑ ACCUMULATION' : '↓ DISTRIBUTION';
+      adHTML += '<div class="bg-white border border-outline-variant rounded-lg p-inset-card"><div style="font-size:12px;color:'+color+';font-weight:600;margin-bottom:12px">'+label+'</div><div class="table-section"><table><thead><tr><th>PERIOD</th><th>BROKER</th><th>QTY</th><th>%</th></tr></thead><tbody>';
+      let hasAny = false;
+      periods.forEach(p => {
+        ((sd[type]||{})[p]||[]).forEach(x => {
+          hasAny = true;
+          adHTML += '<tr><td>'+p+'</td><td>Br.'+x.broker_id+'</td><td>'+fmt.qty(x.quantity)+'</td><td class="'+(isAcc?'pos':'neg')+'">'+fmt.num(x.percent,2)+'%</td></tr>';
+        });
+      });
+      if(!hasAny) adHTML += '<tr><td colspan="4" class="text-secondary">No '+type+' data</td></tr>';
+      adHTML += '</tbody></table></div></div>';
+    });
+    adHTML += '</div></div>';
+  });
+  document.getElementById('broker-acc-dist').innerHTML = adHTML;
+}
+
+// ═══════════════════════════════════════════════════════
+// VIEW: PRICE PERFORMANCE
+// ═══════════════════════════════════════════════════════
+let currentPerfPeriod = 'today_return';
+
+function drawPerfChart(period) {
+  currentPerfPeriod = period;
+  const labels = allStocks.map(s=>s.symbol);
+  const data = allStocks.map(s => (s._source_data||{}).price_performance?.[period] ?? null);
+  const colors = data.map(v => v==null?'#c5c6cd':v>=0?'rgba(22,163,74,0.75)':'rgba(220,38,38,0.75)');
+  if (perfChart) perfChart.destroy();
+  const ctx = document.getElementById('perf-chart').getContext('2d');
+  perfChart = new Chart(ctx, {
+    type: 'bar',
+    data: {labels,datasets:[{data,backgroundColor:colors,borderColor:colors.map(c=>c.replace('0.75','1')),borderWidth:1,borderRadius:3}]},
+    options: {
+      responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>ctx.raw!=null?(ctx.raw>=0?'+':'')+ctx.raw.toFixed(2)+'%':'N/A'}}},
+      scales:{
+        x:{ticks:{color:'#75777d',font:{family:'Inter',size:12}},grid:{color:'#e0e3e5'}},
+        y:{ticks:{color:'#75777d',font:{family:'Inter',size:11},callback:v=>(v>=0?'+':'')+v+'%'},grid:{color:'#e0e3e5'},border:{color:'#c5c6cd'}}
+      }
+    }
+  });
+}
+
+function buildPerformance() {
+  document.getElementById('perf-52w-table').innerHTML = '<div class="table-section"><table><thead><tr><th>SYMBOL</th><th>SECTOR</th><th>LTP</th><th>52W HIGH</th><th>52W LOW</th><th>FROM HIGH</th><th>FROM LOW</th></tr></thead><tbody>'
+    +allStocks.map(s=>{
+      const w = (s._source_data||{}).week_52_high_low||{};
+      const p = s.price||{};
+      return '<tr><td style="color:'+(s.side==='buy'?'#16a34a':'#dc2626')+';font-weight:600">'+s.symbol+'</td><td>'+s.sector+'</td><td>₹'+fmt.num(p.ltp,1)+'</td><td>'+(w.high?'₹'+fmt.num(w.high,0):'—')+'</td><td>'+(w.low?'₹'+fmt.num(w.low,0):'—')+'</td><td class="'+clr.val(p.dist_from_52w_high_pct)+'">'+fmt.pct(p.dist_from_52w_high_pct,1)+'</td><td class="pos">'+(p.dist_from_52w_low_pct!=null?'+'+fmt.num(p.dist_from_52w_low_pct,1)+'%':'—')+'</td></tr>';
+    }).join('')
+    +'</tbody></table></div>';
+
+  const periods = [{k:'today_return',l:'Today'},{k:'one_week_return',l:'1W'},{k:'one_month_return',l:'1M'},{k:'three_month_return',l:'3M'},{k:'six_month_return',l:'6M'},{k:'one_year_return',l:'1Y'},{k:'two_year_return',l:'2Y'},{k:'five_year_return',l:'5Y'}];
+  document.getElementById('perf-matrix').innerHTML = '<div class="table-section"><table><thead><tr><th>SYMBOL</th><th>SIDE</th>'+periods.map(p=>'<th>'+p.l+'</th>').join('')+'</tr></thead><tbody>'
+    +allStocks.map(s=>{
+      const pp = (s._source_data||{}).price_performance||{};
+      return '<tr><td class="text-primary font-semibold">'+s.symbol+'</td><td>'+(s.side==='buy'?tag('BUY','buy'):tag('SELL','sell'))+'</td>'+periods.map(p=>'<td class="'+clr.val(pp[p.k])+'">'+fmt.pct(pp[p.k],2)+'</td>').join('')+'</tr>';
+    }).join('')
+    +'</tbody></table></div>';
+
+  document.querySelectorAll('.range-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.range-tab').forEach(t=>t.classList.remove('active'));
+      tab.classList.add('active');
+      drawPerfChart(tab.dataset.period);
+    });
+  });
+}
+
+// ═══════════════════════════════════════════════════════
+// VIEW: ALL STOCKS TABLE
+// ═══════════════════════════════════════════════════════
+function buildAllStocks() {
+  document.getElementById('allstocks-table').innerHTML = '<table><thead><tr><th>RANK</th><th>SYMBOL</th><th>SECTOR</th><th>SIDE</th><th>CONFIDENCE</th><th>FLOW</th><th>LTP</th><th>DAY%</th><th>WEEK%</th><th>BUYERS</th><th>CONC%</th><th>AVG GAIN</th><th>MONTH%</th></tr></thead><tbody>'
+    +allStocks.map(s=>'<tr><td>'+s.rank+'</td><td class="text-primary font-semibold">'+s.symbol+'</td><td>'+s.sector+'</td><td>'+(s.side==='buy'?tag('BUY','buy'):tag('SELL','sell'))+'</td><td>'+confidenceTag(s.confidence)+'</td><td>'+tag(s.flow_strength,s.side==='buy'?'medium':'high')+'</td><td>₹'+fmt.num((s.price||{}).ltp,1)+'</td><td class="'+clr.val((s.price||{}).day_change_pct)+'">'+fmt.pct((s.price||{}).day_change_pct)+'</td><td class="'+clr.val((s.price||{}).week_change_pct)+'">'+fmt.pct((s.price||{}).week_change_pct)+'</td><td>'+((s.flow_summary||{}).buying_broker_count||'—')+'</td><td>'+fmt.num((s.flow_summary||{}).holding_concentration_pct,1)+'%</td><td class="'+clr.val((s.flow_summary||{}).avg_gain_pct)+'">'+fmt.pct((s.flow_summary||{}).avg_gain_pct)+'</td><td class="'+clr.val((s.price||{}).month_change_pct)+'">'+fmt.pct((s.price||{}).month_change_pct)+'</td></tr>').join('')
+    +'</tbody></table>';
+
+  document.getElementById('fundamentals-table').innerHTML = '<table><thead><tr><th>SYMBOL</th><th>PE</th><th>EPS</th><th>BOOK VAL</th><th>ROE</th><th>NET PROFIT</th><th>MARKET CAP</th><th>YOY GROWTH</th><th>P/B</th><th>ALPHA</th><th>BETA</th><th>SHARPE</th><th>VAR 95%</th><th>YIELD 1Y</th></tr></thead><tbody>'
+    +allStocks.map(s=>{
+      const f = s.fundamentals||{};
+      const fin = (s._source_data||{}).financials||{};
+      return '<tr><td class="text-primary font-semibold">'+s.symbol+'</td><td>'+fmt.num(f.pe,1)+'</td><td>'+fmt.num(f.eps,2)+'</td><td>₹'+fmt.num(f.book_value,1)+'</td><td>'+(f.roe!=null?(f.roe*100).toFixed(1)+'%':'—')+'</td><td>'+fmt.large(f.net_profit)+'</td><td>'+fmt.large(f.market_cap)+'</td><td class="'+clr.val(f.yoy_growth)+'">'+fmt.pct(f.yoy_growth,1)+'</td><td>'+(fin.pb!=null?fmt.num(fin.pb,2):'—')+'</td><td class="'+(fin.alpha_annualized!=null?clr.val(fin.alpha_annualized):'')+'">'+(fin.alpha_annualized!=null?fmt.num(fin.alpha_annualized,2):'—')+'</td><td>'+(fin.beta_3_month!=null?fmt.num(fin.beta_3_month,2):'—')+'</td><td>'+(fin.sharpe_ratio!=null?fmt.num(fin.sharpe_ratio,2):'—')+'</td><td class="neg">'+(fin.value_at_risk_95_percent!=null?fmt.num(fin.value_at_risk_95_percent,2)+'%':'—')+'</td><td class="pos">'+(fin.yield_1_year!=null?fmt.num(fin.yield_1_year,2)+'%':'—')+'</td></tr>';
+    }).join('')
+    +'</tbody></table>';
+
+  document.getElementById('risk-flags-section').innerHTML = allStocks.map(s=>'<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:10px;padding:12px;background:#ffffff;border:1px solid #e0e3e5;border-radius:0.5rem"><div style="font-size:14px;font-weight:600;min-width:80px;color:'+(s.side==='buy'?'#16a34a':'#dc2626')+'">'+s.symbol+'</div><div class="flex flex-wrap gap-2">'+(s.risk_flags||[]).map(flagTag).join(' ')+'</div></div>').join('');
+}
+
+// ═══════════════════════════════════════════════════════
+// VIEW: FLOW DATA
+// ═══════════════════════════════════════════════════════
+function buildFlowData() {
+  let html = '';
+  allStocks.forEach(stock => {
+    const sd = stock._source_data||{};
+    const acc = sd.accumulation||{};
+    const dist = sd.distribution||{};
+    const periods = ['today','1_week','2_week'];
+    html += '<div style="margin-bottom:28px"><div class="text-label-caps text-secondary mb-4">'+stock.symbol+' <span class="text-outline text-[10px] ml-2">'+stock.sector+' · '+stock.side.toUpperCase()+'</span></div><div class="grid grid-cols-3 gap-4">'
+      +periods.map(p => {
+        const a = acc[p]||[];
+        const d = dist[p]||[];
+        const label = p==='today'?'Today':p==='1_week'?'1 Week':'2 Weeks';
+        return '<div class="bg-white border border-outline-variant rounded-lg p-inset-card"><div class="text-label-caps text-secondary mb-3">'+label+'</div>'
+          +(a.length?'<div style="font-size:11px;color:#16a34a;font-weight:600;margin-bottom:6px">↑ Accumulation</div>'+a.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">Br.'+x.broker_id+'</span><span class="pos">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
+          +(d.length?'<div style="font-size:11px;color:#dc2626;font-weight:600;margin:6px 0">↓ Distribution</div>'+d.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">Br.'+x.broker_id+'</span><span class="neg">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
+          +(!a.length&&!d.length?'<div class="text-body-sm text-secondary">No flow data</div>':'')
+          +'</div>';
+      }).join('')
+      +'</div></div>';
+  });
+  document.getElementById('flowdata-content').innerHTML = html;
+}
+
+// ═══════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════
+initSidebar();
+buildOverview();
+buildBuyWatchlist();
+buildSellWatchlist();
+buildDeepDive();
+buildBrokerAnalysis();
+buildPerformance();
+buildAllStocks();
+buildFlowData();
+</script>
+</body>
+</html>
