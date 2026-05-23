@@ -93,7 +93,7 @@ async def close_request_context() -> None:
     await request_context.dispose()
 
 
-async def human_delay(min_sec: float = 0.8, max_sec: float = 3.0) -> None:
+async def human_delay(min_sec: float = 1.6, max_sec: float = 6.0) -> None:
     """
     Introduces a random delay to mimic human behavior.
     Uses a distribution that favors shorter delays but allows for longer 'thinking' pauses.
@@ -103,7 +103,7 @@ async def human_delay(min_sec: float = 0.8, max_sec: float = 3.0) -> None:
         delay = random.uniform(min_sec, max_sec)
     else:
         # 10% of the time, simulate a longer distraction/thinking period
-        delay = random.uniform(5.0, 12.0)
+        delay = random.uniform(10.0, 24.0)
 
     logger.debug(f"Human delay: {delay:.2f}s")
     await asyncio.sleep(delay)
@@ -239,14 +239,14 @@ async def _get(path: str, params: dict[str, str], headers: dict[str, str] | None
         params: Query parameters dict
 
     Returns:
-        Parsed JSON response (dict or list).
+        Parsed JSON response (dict or list), or None for HTTP 422/500 (unprocessable/server error).
 
     Raises:
         Exception if all 3 retries fail.
     """
     url = config.BASE_API_URL + path
     max_retries = 3
-    delay = 5
+    delay = 10
 
     # Build a loggable version of params with credentials masked.
     def _safe_params(p: dict) -> str:
@@ -260,9 +260,9 @@ async def _get(path: str, params: dict[str, str], headers: dict[str, str] | None
             # Human-like delay before firing the request (jitter)
             if attempt > 1:
                 # Longer delay on retries to look like a human reconsidering
-                await human_delay(3.0, 7.0)
+                await human_delay(6.0, 14.0)
             else:
-                await human_delay(0.5, 2.5)
+                await human_delay(1.0, 5.0)
 
             if _BROWSER_PAGE is not None:
                 transport = "browser-page"
@@ -314,6 +314,13 @@ async def _get(path: str, params: dict[str, str], headers: dict[str, str] | None
                     f"HTTP {status_code} on {path}. "
                     f"Delete session.json and re-run."
                 )
+
+            if status_code in (422, 500):
+                logger.warning(
+                    f"[{path}] HTTP {status_code} — unprocessable/server error, not retrying. "
+                    f"Skipping {path}."
+                )
+                return None
 
             logger.warning(
                 f"[{path}] Attempt {attempt}/{max_retries} - HTTP {status_code}. "
@@ -496,13 +503,16 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
         )
 
     logger.debug(f"Fetching broker holdings - symbol={symbol}, range={date_range}")
+    last = "2000" if date_range == "1_year" else "10000"
     params = {
         "fsk": config.FSK,
         "symbol": symbol,
         "selectedDateType": date_range,
-        "last": "10000",
+        "last": last,
     }
     data = await _get(config.ENDPOINT_BROKER_HOLDINGS, params)
+    if data is None:
+        return {"floor_sheet": [], "ltp": None}
     return data
 
 
@@ -727,80 +737,101 @@ def _parse_fundamentals_html(html: str) -> dict:
 
 
 async def fetch_tearsheet_inertia(symbol: str) -> dict:
-    """
-    Fetches tearsheet data via the Inertia endpoint with browser page context.
-    Provides EPS, PE, Book Value, ROE, Market Cap, similar stocks, etc.
-    Uses the browser's page.evaluate() to bypass Cloudflare.
+    """Extracts financial data from the already-loaded tearsheet page DOM.
 
-    Endpoint: GET /sastoshare/tearsheet/{symbol}?xs={random}
-    Headers: x-inertia: true, x-inertia-version: {INERTIA_VERSION}
+    The page was already navigated to /sastoshare/tearsheet/{symbol} by
+    run_analysis.py before calling this function.  We extract EPS, PE, Book
+    Value, ROE, Market Cap, sector, etc. from the page text directly instead
+    of making a second Inertia AJAX request (which the site now rejects with
+    HTTP 409).
+
+    Requires _BROWSER_PAGE to be set and currently showing the tearsheet page.
     """
-    import random as _random
-    path = f"{config.ENDPOINT_TEARSHEET}/{symbol}"
-    params = {"xs": str(_random.randint(1000, 9999))}
-    headers = {
-        "Accept": "text/html, application/xhtml+xml",
-        "X-Inertia": "true",
-        "X-Inertia-Version": config.INERTIA_VERSION,
-        "X-Requested-With": "XMLHttpRequest",
-    }
-    status, data = await _get_with_browser_page(path, params, headers)
-    if status != 200 or not isinstance(data, dict):
-        logger.warning(f"Tearsheet Inertia [{symbol}]: HTTP {status}")
+    if _BROWSER_PAGE is None:
+        logger.warning("No browser page available for tearsheet DOM scrape")
         return {}
 
-    props = data.get("props") or {}
-    stock_info = props.get("stock_info") or {}
-    master = stock_info.get("master_data") or {}
-    score_board = props.get("scoreBoard") or {}
-    latest_price = stock_info.get("latest_todayprice") or {}
-    general_info = stock_info.get("general_info") or {}
+    import re
+
+    try:
+        body_text: str = await _BROWSER_PAGE.evaluate(
+            "() => document.body ? document.body.innerText : ''"
+        )
+    except Exception as e:
+        logger.warning(f"Failed to read tearsheet page text for {symbol}: {e}")
+        return {}
+
+    if not body_text:
+        logger.warning(f"Empty page body for tearsheet [{symbol}]")
+        return {}
 
     result: dict = {}
 
-    def _sf(v):
-        if v is None:
+    def _sf(val: str | None) -> float | None:
+        if val is None:
             return None
         try:
-            return float(str(v).replace(",", ""))
+            return float(val.replace(",", "").replace("%", "").strip())
         except (ValueError, TypeError):
             return None
 
-    # Financial fields — prefer scoreBoard (most recent fiscal year) over master_data
-    result["eps"] = _sf(score_board.get("eps")) or _sf(master.get("eps"))
-    result["pe"] = _sf(score_board.get("pe"))
-    result["book_value"] = _sf(master.get("book_value")) or _sf(score_board.get("networth"))
-    result["roe"] = _sf(score_board.get("roe"))
-    if stock_info.get("formatted_sector"):
-        result["sector"] = stock_info["formatted_sector"]
+    # --- Market Capitalization ---
+    m = re.search(r"Market Capitalization\s+NPR\s+([\d,]+(?:\.\d+)?)", body_text)
+    if m:
+        result["market_cap"] = _sf(m.group(1))
 
-    ltp = _sf(score_board.get("ltp")) or _sf(latest_price.get("today_price"))
-    if ltp is not None:
-        result["ltp"] = ltp
+    # --- Sector ---
+    m = re.search(r"Sector:\s*(.+)", body_text)
+    if m:
+        result["sector"] = m.group(1).strip()
 
-    shares = _sf(master.get("shares_outstnading"))
-    if shares and ltp is not None:
-        result["market_cap"] = shares * ltp
+    # --- Listed Date ---
+    m = re.search(r"Listed Date\s+([A-Z][a-z]{2}\s+\d{1,2}(?:st|nd|rd|th)?,\s*\d{4})", body_text)
+    if m:
+        result["listed_date"] = m.group(1)
 
-    for k in ("pb", "net_profit", "qoq_growth", "yoy_growth"):
-        v = _sf(score_board.get(k))
-        if v is not None:
-            result[k] = v
-    for k in ("fiscal_year",):
-        v = score_board.get(k)
-        if v is not None:
-            result[k] = v
+    # --- Promoter / Public holdings ---
+    m = re.search(r"Promoter Holding\s+([\d.]+)\s*%", body_text)
+    if m:
+        result["promoter_holding"] = _sf(m.group(1))
+    m = re.search(r"Public Holding\s+([\d.]+)\s*%", body_text)
+    if m:
+        result["public_holding"] = _sf(m.group(1))
 
-    if props.get("similarStocks"):
-        result["similar_stocks"] = props["similarStocks"]
-    for k in ("promoter_holding", "public_holding"):
-        v = _sf(general_info.get(k))
-        if v is not None:
-            result[k] = v
-    if general_info.get("listed_date"):
-        result["listed_date"] = general_info["listed_date"]
+    # --- Financials table row ---
+    # The table header: Symbol  Fiscal Year  QoQ Growth  YoY Growth  Margin TTM  Book Value  EPSTTM  ROETTM  PETTM  PB  PSTTM  LTP
+    # The data row follows the header line
+    fin_match = re.search(
+        r"QoQ Growth\s+YoY Growth\s+Margin TTM\s+Book Value\s+EPSTTM\s+ROETTM\s+PETTM\s+PB\s+PSTTM\s+LTP",
+        body_text,
+    )
+    if fin_match:
+        remainder = body_text[fin_match.end():]
+        data_line = remainder.strip().split("\n")[0] if remainder else ""
+        cols = [c.strip() for c in data_line.split("\t")]
+        if len(cols) >= 11 and cols[0] == symbol:
+            result["fiscal_year"] = cols[1] if cols[1] else None
+            result["qoq_growth"] = _sf(cols[2])
+            result["yoy_growth"] = _sf(cols[3])
+            # cols[4] = Margin TTM (not extracted)
+            result["book_value"] = _sf(cols[5])
+            result["eps"] = _sf(cols[6])
+            result["roe"] = _sf(cols[7])
+            result["pe"] = _sf(cols[8])
+            result["pb"] = _sf(cols[9])
+            # cols[10] = PS TTM (not extracted)
+            ltp_val = _sf(cols[11])
+            if ltp_val is not None:
+                result["ltp"] = ltp_val
 
-    logger.debug(f"Tearsheet Inertia [{symbol}]: {len(result)} fields")
+    # --- Shares outstanding (for market cap fallback) ---
+    m = re.search(r"Shares Outstanding\s+([\d,]+(?:\.\d+)?)\s+Nos", body_text)
+    if m:
+        shares = _sf(m.group(1))
+        if shares and result.get("ltp") and "market_cap" not in result:
+            result["market_cap"] = shares * result["ltp"]
+
+    logger.debug(f"Tearsheet DOM scrape [{symbol}]: {len(result)} fields")
     return result
 
 

@@ -48,7 +48,7 @@ def _normalise_watchlist_data(data: dict) -> dict:
     return result
 
 
-def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct, date_str: str = None) -> None:
+def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct, date_str: str = None, nepse_change_pts=None) -> None:
     """
     Prints the full watchlist to the terminal.
     Supports both new (watchlist) and legacy (buy_watchlist/sell_watchlist) formats.
@@ -65,6 +65,8 @@ def print_watchlist(watchlist_data: dict, nepse_index, nepse_change_pct, date_st
         change = nepse_change_pct if nepse_change_pct is not None else 0
         arrow = "UP" if change >= 0 else "DOWN"
         index_str = f"  |  NEPSE {arrow} {nepse_change_pct:+.2f}%"
+        if nepse_change_pts is not None:
+            index_str += f" ({nepse_change_pts:+.2f} pts)"
 
     console.print()
     console.print(Panel(

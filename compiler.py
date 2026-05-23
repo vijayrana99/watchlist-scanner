@@ -99,29 +99,31 @@ def _build_financials(date_str: str) -> tuple[dict, dict, dict]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _latest_nepse(ni: dict | None) -> tuple:
-    """Extract ltp and chg from nepse_index compact: {index_history: [[date, value], ...]}."""
+    """Extract ltp, chg_pct, and chg_pts from nepse_index compact: {index_history: [[date, value], ...]}."""
     if not isinstance(ni, dict):
-        return None, None
+        return None, None, None
     history = ni.get("index_history", [])
     if not isinstance(history, list) or len(history) < 1:
-        return None, None
+        return None, None, None
     # Entries are [date_str, value]
     last = history[-1]
     try:
         ltp = float(last[1]) if isinstance(last, (list, tuple)) and len(last) >= 2 else None
     except (ValueError, TypeError):
         ltp = None
-    # Compute chg from last two entries
-    chg = None
+    # Compute chg_pct and chg_pts from last two entries
+    chg_pct = None
+    chg_pts = None
     if len(history) >= 2:
         prev = history[-2]
         try:
             prev_val = float(prev[1]) if isinstance(prev, (list, tuple)) and len(prev) >= 2 else None
             if prev_val and ltp and prev_val != 0:
-                chg = round((ltp - prev_val) / prev_val * 100, 2)
+                chg_pct = round((ltp - prev_val) / prev_val * 100, 2)
+                chg_pts = round(ltp - prev_val, 2)
         except (ValueError, TypeError, ZeroDivisionError):
             pass
-    return ltp, chg
+    return ltp, chg_pct, chg_pts
 
 
 def _gl_lists(gl: dict | None) -> tuple:
@@ -305,7 +307,7 @@ def compile(date_str: str) -> dict:
     loaded = sum(1 for v in compacts.values() if v is not None)
 
     # Extract
-    nepse_index, nepse_chg = _latest_nepse(compacts["nepse_index"])
+    nepse_index, nepse_chg, nepse_chg_pts = _latest_nepse(compacts["nepse_index"])
     top_gainers, top_losers = _gl_lists(compacts["gainer_loser"])
     home_summary = _hs_turnover(compacts["home_summary"])
     dividend_history = []  # removed — not needed for short-term analysis
@@ -359,6 +361,7 @@ def compile(date_str: str) -> dict:
         "analysis_date":            date_str,
         "nepse_index":              nepse_index,
         "nepse_change_pct":         nepse_chg,
+        "nepse_change_pts":         nepse_chg_pts,
         "market_snapshot":             home_summary,
         "top_accumulation":         accum,
         "top_distribution":         dist,
@@ -397,6 +400,10 @@ def compile(date_str: str) -> dict:
                     "Computed in Python from the last 2 entries in "
                     "nepse_index.index_history: (latest_value - previous_value) / "
                     "previous_value * 100. Rounded to 2 decimals."
+                ),
+                "nepse_change_pts": (
+                    "Absolute points change (latest_value - previous_value). "
+                    "Rounded to 2 decimals. Derived from the same index_history entries as nepse_change_pct."
                 ),
                 "top_accumulation": (
                     "Per-broker per-period format. Each period has broker IDs as keys, "

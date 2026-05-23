@@ -239,6 +239,7 @@ def enrich(compiled: dict, watchlist_data: dict, date_str: str) -> dict:
             "analysis_date": meta.get("date"),
             "nepse_index": market_data.get("nepse_index"),
             "nepse_change_pct": market_data.get("nepse_change_pct"),
+            "nepse_change_pts": market_data.get("nepse_change_pts"),
             "generated_at": datetime.now().isoformat(),
             "source": "AI analysis enriched with compiled + compact source data.",
         },

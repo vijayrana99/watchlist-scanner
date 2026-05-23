@@ -677,18 +677,18 @@ async def main():
             logger.debug("Fetching stock fundamentals for watchlist symbols...")
             for i, sym in enumerate(fund_symbols):
                 if i > 0:
-                    await fetcher.human_delay(3.0, 6.0)  # delay to avoid rate-limiting
+                    await fetcher.human_delay(6.0, 12.0)  # delay to avoid rate-limiting
                 try:
                     await page.goto(
                         config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
                         wait_until="domcontentloaded", timeout=30000)
                     await login.wait_for_cloudflare(page, timeout_ms=15000)
-                    await asyncio.sleep(1)
+                    await asyncio.sleep(2)
                     if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
                         # Navigate to safe page to clear CF state, then retry
                         await page.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=15000)
                         await login.wait_for_cloudflare(page, timeout_ms=30000)
-                        await asyncio.sleep(3)
+                        await asyncio.sleep(6)
                         await page.goto(
                             config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
                             wait_until="domcontentloaded", timeout=30000)
@@ -696,7 +696,7 @@ async def main():
                         if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
                             logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
                             continue
-                    await fetcher.human_delay(1.0, 2.5)
+                    await fetcher.human_delay(2.0, 5.0)
                     fund_data = await fetcher.fetch_stock_fundamentals(sym)
                     output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
 
@@ -757,7 +757,7 @@ async def main():
                 try:
                     await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
                     await login.wait_for_cloudflare(page, timeout_ms=15000)
-                    await fetcher.human_delay(2.0, 5.0)
+                    await fetcher.human_delay(4.0, 10.0)
                 except Exception as e:
                     logger.warning(f"Failed to navigate for {symbol}: {e}")
                     try:
@@ -765,7 +765,11 @@ async def main():
                     except Exception:
                         pass
                 broker_holdings[symbol] = {}
-                for date_range in config.BROKER_HOLDING_RANGES:
+                for j, date_range in enumerate(config.BROKER_HOLDING_RANGES):
+                    if j > 0:
+                        await asyncio.sleep(1.0)  # gentle gap between range queries
+                    if date_range in ("1_year", "3_month"):
+                        await fetcher.human_delay(3.0, 6.0)  # extra pacing for heavy ranges
                     try:
                         broker_holdings[symbol][date_range] = await fetcher.fetch_broker_holdings(symbol, date_range)
                     except Exception as e:
@@ -799,7 +803,7 @@ async def main():
             try:
                 await page.goto(config.BASE_API_URL + "/sastoshare/promoter-lock", wait_until="domcontentloaded")
                 await login.wait_for_cloudflare(page, timeout_ms=15000)
-                await fetcher.human_delay(1.5, 3.0)
+                await fetcher.human_delay(3.0, 6.0)
                 all_lock = await fetcher.fetch_promoter_lock()
                 six_months = datetime.now() + timedelta(days=182)
                 filtered = []
@@ -833,7 +837,7 @@ async def main():
                     if "HTTP 401" in str(e) or "HTTP 403" in str(e):
                         logger.error("Stopping after auth failure on broker holding changes.")
                         sys.exit(1)
-                await fetcher.human_delay(1.0, 3.0)
+                await fetcher.human_delay(2.0, 6.0)
             raw_data["broker_holding_changes"] = broker_holding_changes
             for sym, data in broker_holding_changes.items():
                 output_manager.save_json(data, date_str, f"broker_holding_changes__{sym}.json", force=args.force)
@@ -946,6 +950,7 @@ async def main():
             watchlist_data,
             nepse_index=pk["nepse_index"],
             nepse_change_pct=pk["nepse_change_pct"],
+            nepse_change_pts=pk.get("nepse_change_pts"),
             date_str=date_str,
         )
 
