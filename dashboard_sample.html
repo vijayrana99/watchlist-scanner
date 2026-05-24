@@ -236,6 +236,12 @@ tailwind.config = {
   .table-section thead th { text-align: left; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: #75777d; font-weight: 600; padding: 12px 16px; border-bottom: 1px solid #e0e3e5; background: #f2f4f6; }
   .table-section tbody td { padding: 12px 16px; color: #45474c; border-bottom: 1px solid #e0e3e5; font-size: 13px; }
   .table-section tbody tr:hover { background: #f2f4f6; }
+  .table-section tbody tr:nth-child(even) { background: #f6f8fa; }
+  .table-section tbody tr:nth-child(even):hover { background: #eef1f4; }
+  .bh-panel tbody tr:nth-child(even) { background: #f6f8fa; }
+  .bh-panel tbody tr:nth-child(even):hover { background: #eef1f4; }
+  #deepdive-body table tbody tr:nth-child(even) { background: #f6f8fa; }
+  #deepdive-body table tbody tr:nth-child(even):hover { background: #eef1f4; }
   .table-section tbody tr:last-child { border-bottom: none; }
   .breadcrumb { font-size: 13px; color: #75777d; margin-bottom: 1.5rem; }
   .breadcrumb span { color: #505f76; }
@@ -252,6 +258,8 @@ tailwind.config = {
   .bfi-tab.active { background: #091426; color: #fff; border-color: #091426; }
   .bfi-panel { display: none; }
   .bfi-panel.active { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .bh-panel { display: none; }
+  .bh-panel.active { display: block; width: 100%; }
   .bfi-col-header {
     font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
     padding: 6px 10px; border-radius: 4px 4px 0 0; margin-bottom: 0;
@@ -280,6 +288,7 @@ tailwind.config = {
   .bfi-col-box { border: 1px solid #e0e3e5; border-radius: 6px; overflow: hidden; }
   @media (max-width: 600px) {
     .bfi-panel.active { grid-template-columns: 1fr; }
+    .bh-panel .bh-grid { grid-template-columns: 1fr !important; }
   }
 </style>
 </head>
@@ -765,7 +774,7 @@ function buildBrokerFlowPanel(stock) {
     const top5 = rows.slice(0, 5);
     const maxVal = Math.abs(top5[0][1]) || 1;
     return top5.map((r, i) => {
-      const brokerStr = 'Br.' + r[0];
+      const brokerStr = String(r[0]);
       const val = r[1];
       const absVal = Math.abs(val);
       const pct = (absVal / maxVal) * 100;
@@ -844,6 +853,100 @@ function bfiSwitch(btn, uid, period) {
 }
 
 // ═══════════════════════════════════════════════════════
+// BROKER HOLDINGS TABLE — tabbed, dual: holders vs sellers
+// ═══════════════════════════════════════════════════════
+let _bhUid = 0;
+
+function buildHoldingsTable(stock) {
+  const sd = stock._source_data || {};
+  const bh = sd.broker_holdings || {};
+  const ranges = bh.ranges || {};
+  const rangeLabels = { week: '1W', month: '1M', '3_month': '3M' };
+  const available = Object.keys(ranges).filter(k => ranges[k] && Array.isArray(ranges[k].brokers));
+  if (!available.length) return '';
+
+  const uid = 'bh' + (++_bhUid);
+
+  function tableHead() {
+    return `<thead><tr style="color:#75777d;font-size:11px;text-transform:uppercase">
+      <th style="text-align:left;padding:4px 6px">Broker</th>
+      <th style="text-align:right;padding:4px 6px">Buy Qty</th>
+      <th style="text-align:right;padding:4px 6px">Buy Avg</th>
+      <th style="text-align:right;padding:4px 6px">Sell Qty</th>
+      <th style="text-align:right;padding:4px 6px">Sell Avg</th>
+      <th style="text-align:right;padding:4px 6px">Hold Qty</th>
+      <th style="text-align:right;padding:4px 6px">Hold Avg</th>
+      <th style="text-align:right;padding:4px 6px">Gain %</th>
+    </tr></thead>`;
+  }
+
+  function brokerRow(b) {
+    return `<tr style="border-top:1px solid #e0e3e5">
+      <td style="padding:3px 6px;font-weight:500">${b[0]}</td>
+      <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.qty(b[1]||0)}</td>
+      <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.num(b[2],1)}</td>
+      <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.qty(b[3]||0)}</td>
+      <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.num(b[4],1)}</td>
+      <td style="padding:3px 6px;text-align:right;font-weight:500" class="num-cell">${fmt.qty(b[5]||0)}</td>
+      <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.num(b[6],1)}</td>
+      <td style="padding:3px 6px;text-align:right;font-weight:500" class="${clr.val(b[7])} num-cell">${fmt.pct(b[7],2)}</td>
+    </tr>`;
+  }
+
+  const tabsHTML = available.map((r, i) => {
+    const isActive = i === 0;
+    return `<button class="bfi-tab${isActive?' active':''}" onclick="bhSwitch(this,'${uid}','${r}')">${rangeLabels[r]||r}</button>`;
+  }).join('');
+
+  const panelsHTML = available.map((r, i) => {
+    const rdata = ranges[r];
+    const brokers = (rdata.brokers || []).slice();
+    // Top Holders — sorted by hold_qty desc
+    const holders = brokers.slice().sort((a,b) => (b[5]||0) - (a[5]||0)).slice(0, 10);
+    // Top Sellers — sorted by sell_qty desc
+    const sellers = brokers.slice().sort((a,b) => (b[3]||0) - (a[3]||0)).filter(b => (b[3]||0) > 0).slice(0, 10);
+    const isActive = i === 0;
+    return `<div class="bh-panel${isActive?' active':''}" id="${uid}_${r}">
+      <div class="bh-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+        <div class="bfi-col-box">
+          <div class="bfi-col-header accum">↑ TOP HOLDERS</div>
+          <div class="table-section">
+          <table>
+            ${tableHead()}
+            <tbody>${holders.map(brokerRow).join('')}</tbody>
+          </table>
+          </div>
+        </div>
+        <div class="bfi-col-box">
+          <div class="bfi-col-header distrib">↓ TOP SELLERS</div>
+          <div class="table-section">
+          <table>
+            ${tableHead()}
+            <tbody>${sellers.length ? sellers.map(brokerRow).join('') : '<tr><td colspan="8" style="padding:12px;color:#75777d">No sellers</td></tr>'}</tbody>
+          </table>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div style="margin-top:4px">
+    <div class="bfi-tabs">${tabsHTML}</div>
+    ${panelsHTML}
+  </div>`;
+}
+
+function bhSwitch(btn, uid, period) {
+  const tabsEl = btn.parentElement;
+  tabsEl.querySelectorAll('.bfi-tab').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  const body = tabsEl.parentElement;
+  body.querySelectorAll('.bh-panel').forEach(p => p.classList.remove('active'));
+  const panel = document.getElementById(uid + '_' + period);
+  if (panel) panel.classList.add('active');
+}
+
+// ═══════════════════════════════════════════════════════
 // BUILD STOCK CARD
 // ═══════════════════════════════════════════════════════
 function buildStockCard(stock, side) {
@@ -867,14 +970,6 @@ function buildStockCard(stock, side) {
   const vals = perfPeriods.map(pr=>Math.abs(pp[pr.k]||0));
   vals.push(10);
   const perfMax = Math.max.apply(null, vals);
-
-  const holdersHTML = (fs.top_holders||[]).map(h=>`
-    <div style="display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid #e0e3e5;font-size:13px">
-      <span class="broker-id" style="width:80px">Broker ${h.broker_id}</span>
-      <span style="flex:1;color:#191c1e">${fmt.qty(h.hold_qty)} shares</span>
-      <span class="${clr.val(h.gain_pct)}" style="font-weight:500">${fmt.pct(h.gain_pct,2)}</span>
-    </div>
-  `).join('');
 
   const msToday = ms.today||{};
   const msWeekly = ms.weekly||{};
@@ -951,12 +1046,8 @@ function buildStockCard(stock, side) {
         </div>
       </div>
       ${riskHTML?`<div class="flex flex-wrap gap-2 mb-4">${riskHTML}</div>`:''}
-      <div class="text-label-caps text-secondary mb-3">TOP HOLDERS (MONTH)</div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;color:#75777d;margin-bottom:8px">
-        <span>Concentration: <b class="text-primary">${fs.holding_concentration_pct}%</b></span>
-        <span>Avg Gain: <b class="${clr.val(fs.avg_gain_pct)}">${fmt.pct(fs.avg_gain_pct)}</b></span>
-      </div>
-      <div class="mb-4">${holdersHTML}</div>
+      <div class="text-label-caps text-secondary mb-2">BROKER HOLDINGS</div>
+      <div class="mb-4" style="overflow-x:auto">${buildHoldingsTable(stock)}</div>
       <div class="accordion">
         <button class="accordion-head" aria-expanded="false" onclick="toggleAcc(this)"><span>PRICE PERFORMANCE</span><span class="acc-arrow">▶</span></button>
         <div class="accordion-body">
@@ -1074,7 +1165,7 @@ function buildBrokerAnalysis() {
     +sorted.map(h=>{
       const t = h.positions.reduce((s,p)=>s+(p.hold_qty||0),0);
       const ag = h.positions.reduce((s,p)=>s+(p.gain_pct||0),0)/h.positions.length;
-      return '<tr><td class="text-primary font-semibold">Broker '+h.broker_id+'</td><td>'+h.positions.map(p=>'<span style="color:'+(p.side==='buy'?'#16a34a':'#dc2626')+'">'+p.symbol+'</span>').join(' ')+'</td><td>'+fmt.qty(t)+'</td><td>'+h.positions.length+'</td><td class="'+clr.val(ag)+' font-semibold">'+fmt.pct(ag)+'</td></tr>';
+      return '<tr><td class="text-primary font-semibold">'+h.broker_id+'</td><td>'+h.positions.map(p=>'<span style="color:'+(p.side==='buy'?'#16a34a':'#dc2626')+'">'+p.symbol+'</span>').join(' ')+'</td><td>'+fmt.qty(t)+'</td><td>'+h.positions.length+'</td><td class="'+clr.val(ag)+' font-semibold">'+fmt.pct(ag)+'</td></tr>';
     }).join('')
     +'</tbody></table></div>';
 
@@ -1095,7 +1186,7 @@ function buildBrokerAnalysis() {
   const nfArr = Object.values(netFlow).map(n=>({...n,net:n.acc-n.dist})).sort((a,b)=>b.net-a.net);
   const maxNet = Math.max.apply(null, nfArr.map(n=>Math.abs(n.net)).concat([1]));
   document.getElementById('broker-net-flow').innerHTML = '<div class="bg-white border border-outline-variant rounded-lg p-inset-card"><div class="table-section"><table><thead><tr><th>BROKER</th><th>ACCUMULATION</th><th>DISTRIBUTION</th><th>NET</th><th>FLOW BAR</th></tr></thead><tbody>'
-    +nfArr.map(n=>'<tr><td class="text-primary font-semibold">Broker '+n.broker_id+'</td><td class="pos">'+fmt.qty(n.acc)+'</td><td class="neg">'+fmt.qty(n.dist)+'</td><td class="'+clr.val(n.net)+' font-semibold">'+fmt.qty(n.net)+'</td><td style="min-width:160px">'+sparkBar(n.net,maxNet,n.net>=0?'#16a34a':'#dc2626')+'</td></tr>').join('')
+    +nfArr.map(n=>'<tr><td class="text-primary font-semibold">'+n.broker_id+'</td><td class="pos">'+fmt.qty(n.acc)+'</td><td class="neg">'+fmt.qty(n.dist)+'</td><td class="'+clr.val(n.net)+' font-semibold">'+fmt.qty(n.net)+'</td><td style="min-width:160px">'+sparkBar(n.net,maxNet,n.net>=0?'#16a34a':'#dc2626')+'</td></tr>').join('')
     +'</tbody></table></div></div>';
 
   let adHTML = '';
@@ -1112,7 +1203,7 @@ function buildBrokerAnalysis() {
       periods.forEach(p => {
         ((sd[type]||{})[p]||[]).forEach(x => {
           hasAny = true;
-          adHTML += '<tr><td>'+p+'</td><td>Br.'+x.broker_id+'</td><td>'+fmt.qty(x.quantity)+'</td><td class="'+(isAcc?'pos':'neg')+'">'+fmt.num(x.percent,2)+'%</td></tr>';
+          adHTML += '<tr><td>'+p+'</td><td>'+x.broker_id+'</td><td>'+fmt.qty(x.quantity)+'</td><td class="'+(isAcc?'pos':'neg')+'">'+fmt.num(x.percent,2)+'%</td></tr>';
         });
       });
       if(!hasAny) adHTML += '<tr><td colspan="4" class="text-secondary">No '+type+' data</td></tr>';
@@ -1179,7 +1270,7 @@ function buildPerformance() {
 // VIEW: ALL STOCKS TABLE
 // ═══════════════════════════════════════════════════════
 function buildAllStocks() {
-  document.getElementById('allstocks-table').innerHTML = '<table><thead><tr><th>RANK</th><th>SYMBOL</th><th>SECTOR</th><th>SIDE</th><th>CONFIDENCE</th><th>FLOW</th><th>LTP</th><th>DAY%</th><th>WEEK%</th><th>BUYERS</th><th>CONC%</th><th>AVG GAIN</th><th>MONTH%</th></tr></thead><tbody>'
+  document.getElementById('allstocks-table').innerHTML = '<div class="table-section"><table><thead><tr><th>RANK</th><th>SYMBOL</th><th>SECTOR</th><th>SIDE</th><th>CONFIDENCE</th><th>FLOW</th><th>LTP</th><th>DAY%</th><th>WEEK%</th><th>BUYERS</th><th>CONC%</th><th>AVG GAIN</th><th>MONTH%</th></tr></thead><tbody>'
     +allStocks.map(s=>'<tr><td class="num-cell">'+s.rank+'</td><td class="text-primary font-semibold">'+s.symbol+'</td><td>'+s.sector+'</td><td>'+(s.side==='buy'?tag('BUY','buy'):tag('SELL','sell'))+'</td><td>'+confidenceTag(s.confidence)+'</td><td>'+tag(s.flow_strength,s.side==='buy'?'medium':'high')+'</td>'
       +'<td class="num-cell">'+fmt.num((s.price||{}).ltp,1)+'</td>'
       +'<td class="num-cell '+clr.val((s.price||{}).day_change_pct)+'">'+fmt.pct((s.price||{}).day_change_pct)+'</td>'
@@ -1188,10 +1279,10 @@ function buildAllStocks() {
       +'<td class="num-cell">'+fmt.num((s.flow_summary||{}).holding_concentration_pct,1)+'%</td>'
       +'<td class="num-cell '+clr.val((s.flow_summary||{}).avg_gain_pct)+'">'+fmt.pct((s.flow_summary||{}).avg_gain_pct)+'</td>'
       +'<td class="num-cell '+clr.val((s.price||{}).month_change_pct)+'">'+fmt.pct((s.price||{}).month_change_pct)+'</td></tr>').join('')
-    +'</tbody></table>';
+    +'</tbody></table></div>';
 
   const tipIcon = (tip) => `<span class="tooltip-icon" title="${tip}">?</span>`;
-  document.getElementById('fundamentals-table').innerHTML = '<table><thead><tr>'
+  document.getElementById('fundamentals-table').innerHTML = '<div class="table-section"><table><thead><tr>'
     +'<th>SYMBOL</th><th>PE</th><th>EPS</th><th>BOOK VAL</th><th>ROE</th><th>NET PROFIT</th><th>MARKET CAP</th><th>YOY GROWTH</th><th>P/B</th>'
     +`<th>ALPHA${tipIcon('Alpha: excess return vs market benchmark (annualised %)')}</th>`
     +`<th>BETA${tipIcon('Beta: price sensitivity vs NEPSE index (3-month)')}</th>`
@@ -1218,7 +1309,7 @@ function buildAllStocks() {
         +'<td class="num-cell pos">'+(fin.yield_1_year!=null?fmt.num(fin.yield_1_year,2)+'%':'—')+'</td>'
         +'</tr>';
     }).join('')
-    +'</tbody></table>';
+    +'</tbody></table></div>';
 
   document.getElementById('risk-flags-section').innerHTML = allStocks.map(s=>'<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:10px;padding:12px;background:#ffffff;border:1px solid #e0e3e5;border-radius:0.5rem"><div style="font-size:14px;font-weight:600;min-width:80px;color:'+(s.side==='buy'?'#16a34a':'#dc2626')+'">'+s.symbol+'</div><div class="flex flex-wrap gap-2">'+(s.risk_flags||[]).map(flagTag).join(' ')+'</div></div>').join('');
 }
@@ -1239,8 +1330,8 @@ function buildFlowData() {
         const d = dist[p]||[];
         const label = p==='today'?'Today':p==='1_week'?'1 Week':'2 Weeks';
         return '<div class="bg-white border border-outline-variant rounded-lg p-inset-card"><div class="text-label-caps text-secondary mb-3">'+label+'</div>'
-          +(a.length?'<div style="font-size:11px;color:#16a34a;font-weight:600;margin-bottom:6px">↑ Accumulation</div>'+a.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">Br.'+x.broker_id+'</span><span class="pos">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
-          +(d.length?'<div style="font-size:11px;color:#dc2626;font-weight:600;margin:6px 0">↓ Distribution</div>'+d.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">Br.'+x.broker_id+'</span><span class="neg">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
+          +(a.length?'<div style="font-size:11px;color:#16a34a;font-weight:600;margin-bottom:6px">↑ Accumulation</div>'+a.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">'+x.broker_id+'</span><span class="pos">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
+          +(d.length?'<div style="font-size:11px;color:#dc2626;font-weight:600;margin:6px 0">↓ Distribution</div>'+d.map(x=>'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid #e0e3e5"><span class="text-secondary">'+x.broker_id+'</span><span class="neg">'+fmt.qty(x.quantity)+' ('+fmt.num(x.percent,2)+'%)</span></div>').join(''):'')
           +(!a.length&&!d.length?'<div class="text-body-sm text-secondary">No flow data</div>':'')
           +'</div>';
       }).join('')
