@@ -576,7 +576,9 @@ function buildStockCard(stock, side) {
     </div>
     <div class="p-inset-card">
       <div class="flex flex-wrap gap-2 mb-3">
-        ${isBuy?tag('BUY','buy'):tag('SELL','sell')} ${confidenceTag(stock.confidence)} ${tag(stock.flow_strength, isBuy?'medium':'high')}
+        <span class="text-body-sm text-secondary">Recommendation:</span> ${isBuy?tag('BUY','buy'):tag('SELL','sell')}
+        <span class="text-body-sm text-secondary ml-3">Confidence:</span> ${confidenceTag(stock.confidence)}
+        <span class="text-body-sm text-secondary ml-3">Flow:</span> ${tag(stock.flow_strength, isBuy?'medium':'high')}
         ${mktPos.is_top_gainer?tag('Top Gainer','buy'):''} ${mktPos.is_top_loser?tag('Top Loser','sell'):''}
       </div>
       <div class="grid grid-cols-3 gap-3 mb-4">
@@ -604,13 +606,13 @@ function buildStockCard(stock, side) {
         </div>
       </div>`:''}
       <div class="text-label-caps text-secondary mb-3">FUNDAMENTALS</div>
-      <div class="grid grid-cols-3 gap-3 mb-4">
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">PE</div><div class="text-table-data">${fmt.num(f.pe,1)}</div></div>
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">EPS</div><div class="text-table-data">${fmt.num(f.eps,2)}</div></div>
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">ROE</div><div class="text-table-data">${f.roe!=null?(f.roe*100).toFixed(1)+'%':'—'}</div></div>
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">YoY Growth</div><div class="text-table-data ${clr.val(f.yoy_growth)}">${fmt.pct(f.yoy_growth,1)}</div></div>
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">Book Val.</div><div class="text-table-data">${fmt.num(f.book_value,1)}</div></div>
-        <div class="bg-surface-container-low rounded-lg p-3"><div class="text-label-caps text-secondary mb-1">Net Profit</div><div class="text-table-data">${fmt.large(f.net_profit)}</div></div>
+      <div class="grid grid-cols-6 gap-3 mb-4">
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">PE</span><span class="text-table-data">${fmt.num(f.pe,1)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">EPS</span><span class="text-table-data">${fmt.num(f.eps,2)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">ROE</span><span class="text-table-data">${f.roe!=null?(f.roe*100).toFixed(1)+'%':'—'}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">YoY Growth</span><span class="text-table-data ${clr.val(f.yoy_growth)}">${fmt.pct(f.yoy_growth,1)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Book Val.</span><span class="text-table-data">${fmt.num(f.book_value,1)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Net Profit</span><span class="text-table-data">${fmt.large(f.net_profit)}</span></div>
       </div>
       <div class="flex flex-wrap gap-3 mb-4" style="font-size:13px">
         <div class="bg-surface-container-low rounded-lg px-3 py-2">
