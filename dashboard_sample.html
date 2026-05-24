@@ -606,12 +606,13 @@ function buildStockCard(stock, side) {
         </div>
       </div>`:''}
       <div class="text-label-caps text-secondary mb-3">FUNDAMENTALS</div>
-      <div class="grid grid-cols-6 gap-3 mb-4">
+      <div class="grid grid-cols-7 gap-3 mb-4">
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Price</span><span class="text-table-data ${clr.val(p.day_change_pct)}">${fmt.num(p.ltp,1)} <span style="font-size:11px">(${fmt.pct(p.day_change_pct)})</span></span></div>
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">PE</span><span class="text-table-data">${fmt.num(f.pe,1)}</span></div>
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">EPS</span><span class="text-table-data">${fmt.num(f.eps,2)}</span></div>
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">ROE</span><span class="text-table-data">${f.roe!=null?(f.roe*100).toFixed(1)+'%':'—'}</span></div>
-        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">YoY Growth</span><span class="text-table-data ${clr.val(f.yoy_growth)}">${fmt.pct(f.yoy_growth,1)}</span></div>
-        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Book Val.</span><span class="text-table-data">${fmt.num(f.book_value,1)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">YoY</span><span class="text-table-data ${clr.val(f.yoy_growth)}">${fmt.pct(f.yoy_growth,1)}</span></div>
+        <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">BV</span><span class="text-table-data">${fmt.num(f.book_value,1)}</span></div>
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Net Profit</span><span class="text-table-data">${fmt.large(f.net_profit)}</span></div>
       </div>
       <div class="flex flex-wrap gap-3 mb-4" style="font-size:13px">
