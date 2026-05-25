@@ -495,6 +495,7 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
 
     Returns:
         API response - exact structure to be documented by user.
+        Raises RuntimeError on HTTP 422 (server unprocessable).
     """
     if date_range not in config.BROKER_HOLDING_RANGES:
         raise ValueError(
@@ -512,7 +513,7 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
     }
     data = await _get(config.ENDPOINT_BROKER_HOLDINGS, params)
     if data is None:
-        return {"floor_sheet": [], "ltp": None}
+        raise RuntimeError(f"HTTP 422 — broker holdings API rejected request for {symbol}/{date_range}")
     return data
 
 
