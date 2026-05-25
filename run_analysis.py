@@ -139,6 +139,39 @@ async def _new_scanner_context(browser):
     await context.set_extra_http_headers(config.API_HEADERS)
     return context
 
+async def _extract_fsk_from_page(page) -> str:
+    """Extract the FSK token from the page's JavaScript.
+
+    The FSK is generated dynamically by NepseAlpha and embedded in XHR calls.
+    It's not stored in cookies — we intercept it from the page's internal state
+    by observing what the site's own fetch calls use.
+    """
+    fsk = await page.evaluate("""async () => {
+        // Try common JS global locations
+        try { if (typeof fsk !== 'undefined') return String(fsk); } catch(e) {}
+        try { if (typeof window.fsk !== 'undefined') return String(window.fsk); } catch(e) {}
+        // Extract by observing a network request the page makes
+        // The site's JS uses the FSK in live market polling and other XHR calls.
+        // We can find it by examining what the page just loaded.
+        const scripts = document.querySelectorAll('script');
+        for (const s of scripts) {
+            const txt = s.textContent || s.innerHTML;
+            // Look for pattern like: fsk:"XXXXXXX" or fsk='XXXXXXX' or fsk=XXXXXXX
+            const m = txt.match(/fsk[^a-zA-Z0-9]{0,5}['"]([a-zA-Z0-9]{6,12})['"]/);
+            if (m) return m[1];
+            // Also try: var fsk = '...' or const fsk = '...'
+            const m2 = txt.match(/(?:var|let|const)\\s+fsk\\s*=\\s*['"]([a-zA-Z0-9]{6,12})['"]/);
+            if (m2) return m2[1];
+        }
+        // Check inline scripts and event handlers in the full HTML
+        const html = document.documentElement.innerHTML;
+        const m3 = html.match(/[&?]fsk=([a-zA-Z0-9]{6,12})/);
+        if (m3) return m3[1];
+        return '';
+    }""")
+    return fsk or ""
+
+
 async def _sastoshare_api_session_is_valid(page):
     result = await page.evaluate(
         """async ({fsk}) => {
@@ -171,9 +204,14 @@ async def _create_authenticated_request_context():
             await page.goto(config.BASE_API_URL + config.ENDPOINT_TOP_ACCUMULATION, wait_until="domcontentloaded")
             if await _sastoshare_api_session_is_valid(page):
                 logger.success("Authentication complete.")
-                cookie_fsk = fetcher._load_fsk_from_cookies()
-                if cookie_fsk:
-                    config.FSK = cookie_fsk
+                extracted_fsk = await _extract_fsk_from_page(page)
+                if extracted_fsk:
+                    config.FSK = extracted_fsk
+                    logger.info(f"FSK token extracted from page: {extracted_fsk[:4]}***")
+                else:
+                    cookie_fsk = fetcher._load_fsk_from_cookies()
+                    if cookie_fsk:
+                        config.FSK = cookie_fsk
                 return playwright, browser, page
             if attempt == 1 and config.SESSION_FILE.exists():
                 logger.warning("Restored session cannot access SastoShare API. Forcing fresh login.")
