@@ -158,10 +158,13 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
 
     SastoShare accepts same-origin browser fetches for these endpoints but may
     reject Playwright APIRequestContext requests even with the same cookies.
+    The FSK token is now included — config.FSK is updated with the real token
+    from browser cookies after login (see run_analysis.py _create_authenticated_request_context).
+    Removing FSK caused HTTP 422 on /sastoshare/swing-traders/floor-sheet (2026-05-25).
     """
-    # Strip fsk param — browser cookies handle auth; a stale/bad FSK
-    # causes the API to return cached data instead of live results.
-    params = {k: v for k, v in params.items() if k != "fsk"}
+    # Keep FSK param — the API requires it even with browser cookies.
+    # config.FSK is updated with the real value from cookies after login.
+    params = dict(params)  # shallow copy to avoid mutating caller
 
     if headers is None:
         headers = {
