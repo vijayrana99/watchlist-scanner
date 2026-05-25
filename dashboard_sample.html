@@ -82,6 +82,7 @@ tailwind.config = {
 }
 </script>
 <style>
+  html { scroll-behavior: smooth; }
   body {
     background-color: #f7f9fb;
     color: #191c1e;
@@ -97,6 +98,7 @@ tailwind.config = {
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
+  .null-val { color: #b0b3ba; }
   /* Fix: Active nav contrast (#091426 text on #d0e1fb bg = ~10:1) */
   .nav-link.active { background: #d0e1fb; color: #091426; border-left: 2px solid #091426; font-weight: 600; }
   /* Fix 6: Range tab active state — dark filled pill */
@@ -225,8 +227,11 @@ tailwind.config = {
   .accordion-head:hover { color: #45474c; }
   .accordion-body { display: none; padding-bottom: 12px; }
   .accordion-body.open { display: block; }
+  .accordion-head.active-section { color: #091426; }
+  .accordion-head.open { color: #091426; border-left: 3px solid #091426; padding-left: 8px; }
   .acc-arrow { transition: transform 0.2s; font-size: 14px; }
   .acc-arrow.open { transform: rotate(90deg); }
+  .card-section-label { font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: #75777d; margin-bottom: 8px; padding-top: 12px; border-top: 1px solid #e0e3e5; }
   .range-tab { padding: 4px 14px; border-radius: 4px; font-size: 12px; font-weight: 500; cursor: pointer; background: #f2f4f6; color: #75777d; border: 1px solid #c5c6cd; transition: all 0.15s; }
   .range-tab.active { background: #d0e1fb; color: #54647a; border-color: #d0e1fb; }
   .stock-card { background: #ffffff; border: 1px solid #e0e3e5; border-radius: 0.5rem; overflow: hidden; transition: border-color 0.2s; }
@@ -323,12 +328,12 @@ tailwind.config = {
     <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="buy">
       <span class="material-symbols-outlined mr-3 text-[20px]">trending_up</span>
       <span class="text-body-md flex-1">Buy Watchlist</span>
-      <span class="bg-surface-variant text-secondary text-[11px] font-semibold px-2 py-0.5 rounded" id="buy-badge">—</span>
+      <span class="bg-green-light text-green-custom text-[11px] font-semibold px-2 py-0.5 rounded" id="buy-badge">—</span>
     </div>
     <div class="nav-link flex items-center px-2 py-2 rounded cursor-pointer" data-view="sell">
       <span class="material-symbols-outlined mr-3 text-[20px]">trending_down</span>
       <span class="text-body-md flex-1">Sell Watchlist</span>
-      <span class="bg-surface-variant text-secondary text-[11px] font-semibold px-2 py-0.5 rounded" id="sell-badge">—</span>
+      <span class="bg-red-light text-red-custom text-[11px] font-semibold px-2 py-0.5 rounded" id="sell-badge">—</span>
     </div>
     <div class="px-2 pb-2 pt-5">
       <p class="text-label-caps text-outline">RESEARCH</p>
@@ -497,11 +502,11 @@ const ACTION_ROWS = [{"cat": "Symbol", "symbols": "LTP", "rationale": "Action"},
 // HELPERS
 // ═══════════════════════════════════════════════════════
 const fmt = {
-  num: (v, dec=2) => v == null ? '—' : Number(v).toLocaleString('en-IN', {minimumFractionDigits:dec, maximumFractionDigits:dec}),
-  pct: (v, dec=2) => v == null ? '—' : (v>=0?'+':'')+Number(v).toFixed(dec)+'%',
-  currency: (v) => v == null ? '—' : ''+Number(v).toLocaleString('en-IN',{maximumFractionDigits:0}),
+  num: (v, dec=2) => v == null ? '<span class="null-val">\u2014</span>' : Number(v).toLocaleString('en-IN', {minimumFractionDigits:dec, maximumFractionDigits:dec}),
+  pct: (v, dec=2) => v == null ? '<span class="null-val">\u2014</span>' : (v>=0?'+':'')+Number(v).toFixed(dec)+'%',
+  currency: (v) => v == null ? '<span class="null-val">\u2014</span>' : ''+Number(v).toLocaleString('en-IN',{maximumFractionDigits:0}),
   large: (v) => {
-    if(v==null) return '—';
+    if(v==null) return '<span class="null-val">\u2014</span>';
     // Use Nepali convention: Cr/L/K
     if(Math.abs(v)>=1e9) return ''+(v/1e9).toFixed(2)+'B';
     if(Math.abs(v)>=1e7) return ''+(v/1e7).toFixed(2)+'Cr';
@@ -510,7 +515,7 @@ const fmt = {
     return ''+v;
   },
   qty: (v) => {
-    if(v==null) return '—';
+    if(v==null) return '<span class="null-val">\u2014</span>';
     if(Math.abs(v)>=1e7) return (v/1e7).toFixed(2)+'Cr';
     if(Math.abs(v)>=1e5) return (v/1e5).toFixed(2)+'L';
     if(Math.abs(v)>=1e3) return (v/1e3).toFixed(1)+'K';
@@ -889,7 +894,7 @@ function buildHoldingsTable(stock) {
       <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.num(b[4],1)}</td>
       <td style="padding:3px 6px;text-align:right;font-weight:500" class="num-cell">${fmt.qty(b[5]||0)}</td>
       <td style="padding:3px 6px;text-align:right" class="num-cell">${fmt.num(b[6],1)}</td>
-      <td style="padding:3px 6px;text-align:right;font-weight:500" class="${clr.val(b[7])} num-cell">${fmt.pct(b[7],2)}</td>
+      <td style="padding:3px 6px;text-align:right;font-weight:500;color:${(b[7]||0)>=0?'#22c55e':'#ef4444'}" class="num-cell">${fmt.pct(b[7],2)}</td>
     </tr>`;
   }
 
@@ -1021,7 +1026,7 @@ function buildStockCard(stock, side) {
           <span style="font-size:12px;color:#16a34a">${fmt.num(w52.high,0)}</span>
         </div>
       </div>`:''}
-      <div class="text-label-caps text-secondary mb-3">FUNDAMENTALS</div>
+      <div class="card-section-label">Fundamentals</div>
       <div class="grid grid-cols-7 gap-3 mb-4">
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">Price</span><span class="text-table-data ${clr.val(p.day_change_pct)}">${fmt.num(p.ltp,1)} <span style="font-size:11px">(${fmt.pct(p.day_change_pct)})</span></span></div>
         <div class="bg-surface-container-low rounded-lg p-3 flex justify-between items-center"><span class="text-label-caps text-secondary">PE</span><span class="text-table-data">${fmt.num(f.pe,1)}</span></div>
@@ -1046,11 +1051,11 @@ function buildStockCard(stock, side) {
         </div>
       </div>
       ${riskHTML?`<div class="flex flex-wrap gap-2 mb-4">${riskHTML}</div>`:''}
-      <div class="text-label-caps text-secondary mb-2">BROKER HOLDINGS</div>
+      <div class="card-section-label">Broker Holdings</div>
       <div class="mb-4" style="overflow-x:auto">${buildHoldingsTable(stock)}</div>
       <div class="accordion">
-        <button class="accordion-head" aria-expanded="false" onclick="toggleAcc(this)"><span>PRICE PERFORMANCE</span><span class="acc-arrow">▶</span></button>
-        <div class="accordion-body">
+        <button class="accordion-head open" aria-expanded="true" onclick="toggleAcc(this)"><span>PRICE PERFORMANCE</span><span class="acc-arrow open">▶</span></button>
+        <div class="accordion-body open">
           <div style="display:flex;flex-direction:column;gap:6px">
             ${perfPeriods.map(pr=>{
               const v = pp[pr.k];
@@ -1095,6 +1100,7 @@ function toggleAcc(head) {
   if(body && arrow) {
     body.classList.toggle('open');
     arrow.classList.toggle('open');
+    head.classList.toggle('open');
     head.setAttribute('aria-expanded', body.classList.contains('open') ? 'true' : 'false');
   }
 }
@@ -1352,6 +1358,18 @@ buildBrokerAnalysis();
 buildPerformance();
 buildAllStocks();
 buildFlowData();
+</script>
+
+<button id="back-to-top" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="Back to top" style="position:fixed;bottom:24px;right:24px;z-index:50;display:none;width:44px;height:44px;border-radius:50%;background:#091426;color:#fff;border:none;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.18);transition:opacity 0.2s,transform 0.2s;">
+  <span class="material-symbols-outlined" style="font-size:22px;vertical-align:middle;">keyboard_arrow_up</span>
+</button>
+<script>
+(function(){
+  var btn=document.getElementById('back-to-top');
+  window.addEventListener('scroll',function(){
+    btn.style.display=window.scrollY>400?'block':'none';
+  });
+})();
 </script>
 </body>
 </html>
