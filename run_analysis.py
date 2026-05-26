@@ -791,7 +791,7 @@ async def main():
             except Exception as e:
                 logger.warning(f"Could not open broker holding page: {e}")
             broker_holdings = {}
-            consecutive_422 = 0
+            consecutive_all_422 = 0
             for symbol in holding_symbols:
                 try:
                     await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
@@ -804,20 +804,22 @@ async def main():
                     except Exception:
                         pass
                 broker_holdings[symbol] = {}
-                symbol_has_422 = False
+                ranges_with_422 = 0
+                ranges_total = len(config.BROKER_HOLDING_RANGES)
                 for j, date_range in enumerate(config.BROKER_HOLDING_RANGES):
                     if j > 0:
                         await asyncio.sleep(1.0)  # gentle gap between range queries
-                    if date_range in ("1_year", "3_month"):
+                    if date_range == "1_year":
+                        await asyncio.sleep(60)  # 1-year data is large — let server breathe
+                    elif date_range == "3_month":
                         await fetcher.human_delay(3.0, 6.0)  # extra pacing for heavy ranges
                     try:
                         broker_holdings[symbol][date_range] = await fetcher.fetch_broker_holdings(symbol, date_range)
-                        symbol_has_422 = False
                     except RuntimeError as e:
                         if "HTTP 422" in str(e):
-                            symbol_has_422 = True
+                            ranges_with_422 += 1
                             broker_holdings[symbol][date_range] = {"floor_sheet": [], "ltp": None}
-                            logger.warning(f"Broker holdings 422 for {symbol}/{date_range} — API unprocessable")
+                            logger.warning(f"Broker holdings 422 for {symbol}/{date_range} — API unprocessable, skipping this range")
                         else:
                             broker_holdings[symbol][date_range] = {"error": str(e)}
                             if "HTTP 401" in str(e) or "HTTP 403" in str(e):
@@ -828,13 +830,13 @@ async def main():
                         if "HTTP 401" in str(e) or "HTTP 403" in str(e):
                             logger.error("Stopping after auth failure on broker holdings.")
                             sys.exit(1)
-                if symbol_has_422:
-                    consecutive_422 += 1
-                    if consecutive_422 >= 2:
-                        logger.warning(f"Broker holdings API returning 422 for {consecutive_422} consecutive symbol(s) — stopping to avoid wasting requests")
+                if ranges_with_422 >= ranges_total:
+                    consecutive_all_422 += 1
+                    if consecutive_all_422 >= 2:
+                        logger.warning(f"Broker holdings API returning 422 for ALL ranges on {consecutive_all_422} consecutive symbol(s) — stopping to avoid wasting requests")
                         break
                 else:
-                    consecutive_422 = 0
+                    consecutive_all_422 = 0
             raw_data["broker_holdings"] = broker_holdings
             for sym, ranges in broker_holdings.items():
                 output_manager.compile_broker_holdings(date_str, sym, force=args.force, data_by_range=ranges)

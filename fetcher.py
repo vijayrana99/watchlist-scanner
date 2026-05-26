@@ -200,6 +200,24 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
             logger.warning(f"Browser pipe error for {path}: {msg[:80]} — retrying after 2s...")
             await asyncio.sleep(2)
             return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries, _pipe_retries=_pipe_retries + 1)
+        # Browser fetch() failed — page state may be stale or Cloudflare blocked
+        if "Failed to fetch" in msg or "NetworkError" in msg:
+            if _cf_retries >= 2:
+                raise
+            logger.warning(f"Browser fetch failed for {path}: {msg[:80]} — reloading page and retrying...")
+            from login import apply_stealth, wait_for_cloudflare, _click_turnstile_checkbox
+            try:
+                await _BROWSER_PAGE.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=30000)
+            except Exception:
+                try:
+                    await _BROWSER_PAGE.reload(wait_until="domcontentloaded")
+                except Exception:
+                    await asyncio.sleep(10)
+            await apply_stealth(_BROWSER_PAGE)
+            await wait_for_cloudflare(_BROWSER_PAGE, timeout_ms=30000)
+            await _click_turnstile_checkbox(_BROWSER_PAGE)
+            await asyncio.sleep(10)
+            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
         raise
 
     if result["status"] == 200:
@@ -507,12 +525,11 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
         )
 
     logger.debug(f"Fetching broker holdings - symbol={symbol}, range={date_range}")
-    last = "2000" if date_range == "1_year" else "10000"
     params = {
         "fsk": config.FSK,
         "symbol": symbol,
         "selectedDateType": date_range,
-        "last": last,
+        "last": "10000",
     }
     data = await _get(config.ENDPOINT_BROKER_HOLDINGS, params)
     if data is None:
