@@ -152,7 +152,7 @@ def _load_fsk_from_cookies() -> str:
         return ""
 
 
-async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] | None = None, _cf_retries: int = 0, _pipe_retries: int = 0) -> tuple[int, Any]:
+async def _get_with_browser_page(path: str, params: dict[str, str], headers: dict[str, str] | None = None, _cf_retries: int = 0, _pipe_retries: int = 0, _fetch_retries: int = 0) -> tuple[int, Any]:
     """
     Uses the authenticated page's native fetch.
 
@@ -199,10 +199,10 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
                  "Target page, context or browser has been closed" in msg)):
             logger.warning(f"Browser pipe error for {path}: {msg[:80]} — retrying after 2s...")
             await asyncio.sleep(2)
-            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries, _pipe_retries=_pipe_retries + 1)
+            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries, _pipe_retries=_pipe_retries + 1, _fetch_retries=_fetch_retries)
         # Browser fetch() failed — page state may be stale or Cloudflare blocked
         if "Failed to fetch" in msg or "NetworkError" in msg:
-            if _cf_retries >= 2:
+            if _fetch_retries >= 2:
                 raise
             logger.warning(f"Browser fetch failed for {path}: {msg[:80]} — reloading page and retrying...")
             from login import apply_stealth, wait_for_cloudflare, _click_turnstile_checkbox
@@ -217,7 +217,7 @@ async def _get_with_browser_page(path: str, params: dict[str, str], headers: dic
             await wait_for_cloudflare(_BROWSER_PAGE, timeout_ms=30000)
             await _click_turnstile_checkbox(_BROWSER_PAGE)
             await asyncio.sleep(10)
-            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries + 1)
+            return await _get_with_browser_page(path, params, headers, _cf_retries=_cf_retries, _fetch_retries=_fetch_retries + 1)
         raise
 
     if result["status"] == 200:
@@ -516,7 +516,7 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
 
     Returns:
         API response - exact structure to be documented by user.
-        Raises RuntimeError on HTTP 422 (server unprocessable).
+        Raises RuntimeError on HTTP 422/500 (server unprocessable/error).
     """
     if date_range not in config.BROKER_HOLDING_RANGES:
         raise ValueError(
@@ -533,7 +533,7 @@ async def fetch_broker_holdings(symbol: str, date_range: str) -> Any:
     }
     data = await _get(config.ENDPOINT_BROKER_HOLDINGS, params)
     if data is None:
-        raise RuntimeError(f"HTTP 422 — broker holdings API rejected request for {symbol}/{date_range}")
+        raise RuntimeError(f"HTTP 422/500 — broker holdings API rejected request for {symbol}/{date_range}")
     return data
 
 
@@ -951,7 +951,7 @@ async def fetch_upcoming_events() -> Any:
 # and return_exceptions=True prevents cascade failures.
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Semaphore to cap concurrent httpx connections.
+# Semaphore to cap concurrent browser-page requests.
 _semaphore: asyncio.Semaphore | None = None
 
 
@@ -962,26 +962,6 @@ def _get_semaphore() -> asyncio.Semaphore:
     return _semaphore
 
 
-# ---------------------------------------------------------------------------
-# Browser-page transport control
-# ---------------------------------------------------------------------------
-# _get() checks _BROWSER_PAGE: if set, it uses browser JS fetch (Path 1).
-# Clearing it forces _get() to fall through to httpx.AsyncClient (Path 3),
-# which creates its own client per call and supports genuine concurrency.
-# ---------------------------------------------------------------------------
-
-def _clear_browser_page() -> Any:
-    global _BROWSER_PAGE
-    saved = _BROWSER_PAGE
-    _BROWSER_PAGE = None
-    return saved
-
-
-def _restore_browser_page(saved_page: Any) -> None:
-    global _BROWSER_PAGE
-    _BROWSER_PAGE = saved_page
-
-
 # ══════════════════════════════════════════════════════════════════════════════
 # TIER 1 — Global independent APIs (browser transport, gathered concurrently)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -989,9 +969,10 @@ def _restore_browser_page(saved_page: Any) -> None:
 async def fetch_all_global(
     steps_requested: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Fires all Tier-1 global API calls concurrently via httpx.
+    """Fires all Tier-1 global API calls concurrently via browser-page transport.
 
-    Clears _BROWSER_PAGE so _get() uses httpx for all calls, then restores it.
+    All calls serialize through Playwright's single-page queue (_BROWSER_PAGE.evaluate).
+    The semaphore prevents overload; return_exceptions=True prevents cascade failures.
 
     Returns dict keyed by canonical stem:
       top_accumulation__today, top_distribution__today, looser_gainer__gainer,
@@ -1146,7 +1127,7 @@ async def fetch_all_per_stock(
     steps_requested: set[str] | None = None,
     sector_by_symbol: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Fires all per-stock API calls for the given symbols concurrently via httpx.
+    """Fires all per-stock API calls for the given symbols concurrently via browser-page transport.
 
     fetch_stock_fundamentals() runs through the browser path and requires prior
     page navigation.  Callers must handle that separately BEFORE invoking this

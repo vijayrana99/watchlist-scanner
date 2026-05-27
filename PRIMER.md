@@ -175,13 +175,13 @@ python run_analysis.py --force                             # ignore cached files
 ## 6. Current Bottlenecks & Known Issues
 
 ### 5.1 Resolved: No Concurrency (fixed in v1.1)
-Tier-based concurrency was added using `asyncio.gather` with a semaphore cap of 8. Global APIs (Tier 1) and broker picks (Tier 2) fire simultaneously via httpx. Per-symbol APIs (Tier 3) run concurrently per symbol. ~80% reduction in fetch time.
+Tier-based concurrency was added using `asyncio.gather` with a semaphore cap of 3. Global APIs (Tier 1) and broker picks (Tier 2) are gathered simultaneously. Per-symbol APIs (Tier 3) run concurrently per symbol. All calls serialize through Playwright's single-page queue (`_BROWSER_PAGE.evaluate`); the semaphore prevents overload but does not enable true parallelism since Cloudflare WAF rejects non-browser requests.
 
 ### 5.2 Resolved: API Call Latency (reduced in v1.1)
-Concurrent httpx calls bypass the human-delay system for bulk fetches. The semaphore cap of 8 prevents rate limiting while allowing true parallelism. Per-symbol browser-path calls (fundamentals, broker holdings navigation) retain human delays for session safety.
+Concurrent `asyncio.gather` calls bypass sequential human-delay for bulk fetches. The semaphore cap of 3 prevents overload while allowing gathered concurrency. All calls go through browser-page transport (not httpx) since nepsealpha.com's Cloudflare WAF rejects non-browser requests. Per-symbol browser-path calls (fundamentals, broker holdings navigation) remain sequential with human delays for session safety.
 
 ### 5.3 Managed: Per-Symbol Browser Navigation Overhead
-Browser-path calls (fundamentals scrape, broker holdings page navigation) remain sequential with human delays. Only httpx-compatible calls are concurrent.
+Browser-path calls (fundamentals scrape, broker holdings page navigation) remain sequential with human delays. Only `asyncio.gather`-compatible calls (all API fetches via `_BROWSER_PAGE.evaluate`) are gathered concurrently.
 
 ### 5.4 Unresolved: Stubbed / Unimplemented Functions
 | Function | Status |
@@ -231,11 +231,15 @@ Browser-path calls (fundamentals scrape, broker holdings page navigation) remain
 ### 5.6 Broker Picks — Today Period
 The `today` period for broker picks often returns **empty arrays** (noted in system prompt as a "pipeline data issue"). The AI is instructed to handle this gracefully.
 
-### 5.7 Diagnose Endpoints Script is Broken
-`diagnose_endpoints.py` calls `login.login_with_browser()` which does not exist, and references `config.PAGE_LOAD_TIMEOUT` which is not defined. Cannot be run as-is.
+### 5.7 Resolved: Diagnose Endpoints Script (fixed 2026-05-27)
+**Previously:** `diagnose_endpoints.py` called `login.login_with_browser()` which does not exist, referenced `config.PAGE_LOAD_TIMEOUT` which is not defined, and used `config.BASE_URL` instead of `config.BASE_API_URL`.
 
-### 5.8 Duplicate Variable Initialization
-`run_analysis.py:670–677` — `financials_by_symbol`, `w52_by_symbol`, `sector_by_symbol`, `price_performance_by_symbol` are each initialized twice (copy-paste artifact). Second block overwrites first. Note: `price_performance_by_symbol` is unused — data excluded from compiled.json (2026-05-20).
+**Fixed:** Full rewrite using the same authentication pattern as `run_analysis.py`. Now tests 5 endpoints (NEPSE Index, Broker Picks, Broker Holding Changes, Broker Holdings, Stock Fundamentals) with proper page lifecycle. Added `--broker` and `--symbol` CLI args.
+
+### 5.8 Resolved: Duplicate Variable Initialization (fixed 2026-05-27)
+**Previously:** `run_analysis.py:669` built `buy_candidates` from `holding_symbols` which was still `[]`. The actual symbol population happened at lines 681-701, but `buy_candidates` was never re-built.
+
+**Fixed:** Moved `buy_candidates` construction to AFTER `holding_symbols` population. Also fixed 8-space indentation to 4-space in the fundamentals merge block (`run_analysis.py:746`).
 
 ### 5.9 Login: No Positive Session Confirmation
 `login.py:217–225` — After submitting login form, there is no explicit check that authentication succeeded. It assumes success if the login form is no longer visible. Could silently proceed with a broken session.
@@ -268,6 +272,31 @@ The `today` period for broker picks often returns **empty arrays** (noted in sys
 - **New risk flags**: `dealer_contra`, `no_pick_confirmation`, `broker_flip_bullish`, `broker_flip_bearish`
 - **PE thresholds aligned**: scorer sell bonus at PE>40 (was PE>50), matching AI risk flag at PE>40
 - **PRE_FILTER_TOP_N** increased from 30 to 50 to ensure AI sees enough legitimate candidates
+
+### 5.13 Resolved: RuntimeError Message Misleading for HTTP 500 (fixed 2026-05-27)
+**Previously:** `fetch_broker_holdings()` raised `RuntimeError("HTTP 422 — ...")` for both HTTP 422 and HTTP 500, since `_get()` returns `None` for both status codes. Log messages incorrectly reported 422 when the server returned 500.
+
+**Fixed:** Error message changed to `"HTTP 422/500 — broker holdings API rejected request"`. The `run_analysis.py` tracking check `if "HTTP 422" in str(e)` still passes (substring match).
+
+### 5.14 Resolved: Shared Retry Counter for Cloudflare and Fetch Failures (fixed 2026-05-27)
+**Previously:** `_get_with_browser_page()` used a single `_cf_retries` counter for both Cloudflare detection and "Failed to fetch" recovery. Both paths shared a limit of 2 retries total. If Cloudflare consumed 1 retry and fetch failure consumed 1 retry, the next failure would raise immediately.
+
+**Fixed:** Added separate `_fetch_retries` parameter for the "Failed to fetch" path. Each error type now gets its own independent retry budget of 2 attempts.
+
+### 5.15 Resolved: Promoter Lock Filter Inconsistency (fixed 2026-05-27)
+**Previously:** Raw promoter lock filter in `run_analysis.py` kept only locks expiring **more than 6 months in the future**, while `compile_promoter_lock()` used a **±90-day window**. Raw and compact files contained different data.
+
+**Fixed:** Raw filter now matches compact: keeps locks within ±90 days of today (recently unlocked + upcoming expiries).
+
+### 5.16 Resolved: Dead Functions and Misleading Docstrings (fixed 2026-05-27)
+**Previously:** `_clear_browser_page()` and `_restore_browser_page()` were defined but never called. Docstrings claimed Tier-1/3 calls fire "via httpx" when they actually go through browser-page transport.
+
+**Fixed:** Removed dead functions. Updated all docstrings to accurately describe browser-page transport.
+
+### 5.17 Resolved: Typo in `shares_outstanding` Key (fixed 2026-05-27)
+**Previously:** `output_manager.py` read `entry.get("shares_outstnading")` (missing 'd') in two places. If the API returns the correctly spelled key, the field would always be `None`.
+
+**Fixed:** Changed both occurrences to `shares_outstanding`.
 
 ---
 
@@ -481,3 +510,4 @@ CONCURRENCY_LIMIT=8
 | 2026-05-25 | **FSK token extracted from page JavaScript**: FSK is not stored in cookies — it's dynamically generated by NepseAlpha's JS. Added `_extract_fsk_from_page()` to `run_analysis.py` that scans page scripts for the FSK token after login. Falls back to `_load_fsk_from_cookies()`. Without real FSK, browser-page requests sent `fsk=your_fsk_key_here` (the `.env` placeholder), causing HTTP 422 on `/sastoshare/swing-traders/floor-sheet`. Verified: site uses `fsk=RKA1V4Ru` in its own XHR calls; cookies have no `fsk` key. | AI agent |
 | 2026-05-25 | **HTTP 422 fail-fast for broker holdings**: `fetcher.py:fetch_broker_holdings()` now raises `RuntimeError` on HTTP 422 instead of silently returning `{"floor_sheet": [], "ltp": None}`. `run_analysis.py` broker holdings loop tracks consecutive 422 failures and stops after 2 consecutive 422 symbols (previously: hammered all 10 symbols × 5 ranges = 50 guaranteed-failure requests, wasting 5+ minutes). Falls back to empty data for skipped symbols. | AI agent |
 | 2026-05-25 | **Dashboard UI/UX overhaul** (`dashboard_sample.html`): (1) Broker Holdings tables: separated `.bh-panel` from `.bfi-panel` CSS so holdings tables take full width instead of 50%; Top Holders/Top Sellers side-by-side with `.bfi-col-box` borders and green/red header labels; limited to top 10 rows each; global zebra striping via `nth-child(even)` for `.table-section`, `.bh-panel`, and `#deepdive-body`; wrapped in `.table-section` for sticky headers and hover states. (2) "Br." → "Broker" column header. (3) All Stocks/Fundamentals tables wrapped in `.table-section`. (4) First accordion (Price Performance) starts open by default. (5) Floating back-to-top button. (6) `scroll-behavior: smooth` globally. (7) `.card-section-label` with `border-top` dividers for Fundamentals/Broker Holdings. (8) Null/placeholder values (`—`) dimmed with `.null-val` class (`color: #b0b3ba`). (9) Buy/Sell sidebar badges color-coded (green/red). (10) Open accordion heads get dark text + 3px left border accent. (11) Gain% column in holdings uses light green (`#22c55e`) for positive, light red (`#ef4444`) for negative. (12) `.bh-grid` mobile stacking breakpoint at 600px. | AI agent |
+| 2026-05-27 | **9 bug fixes from systematic codebase analysis**: (1) `buy_candidates` moved after `holding_symbols` population (was built from empty list). (2) RuntimeError message `"HTTP 422"` → `"HTTP 422/500"` (was misleading for HTTP 500 errors). (3) Separate `_fetch_retries` counter from `_cf_retries` in `_get_with_browser_page()` (Cloudflare and fetch failures now have independent retry budgets). (4) Promoter lock filter in `run_analysis.py` changed from `>6 months future` to `±90 days` (now matches `compile_promoter_lock()`). (5) `diagnose_endpoints.py` fully rewritten — was calling non-existent functions. (6) Dead `_clear_browser_page()`/`_restore_browser_page()` removed (zero callers). (7) Docstrings updated: "via httpx" → "via browser-page transport" (all calls serialize through Playwright). (8) Indentation normalized in fundamentals merge block. (9) Typo `shares_outstnading` → `shares_outstanding` in two places. Detailed in `docs/fixes/2026-05-27-bug-fixes.md`. | AI agent |

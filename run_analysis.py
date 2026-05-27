@@ -665,12 +665,6 @@ async def main():
         # )
         # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
-        # Build buy candidates from top turnover (scorer bypass)
-        buy_candidates = [scorer.StockScore(symbol=sym) for sym in holding_symbols]
-        sell_candidates = []
-        caution_symbols = []
-        broker_flips = []
-
         # --- Populate holding_symbols from top turnover stocks ---
         # (Previously used buy_candidates by scorer score — commented out for now)
         # for score in buy_candidates:
@@ -699,6 +693,12 @@ async def main():
                     holding_symbols.append(sym)
                 if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
                     break
+
+        # Build buy candidates from top turnover (scorer bypass)
+        buy_candidates = [scorer.StockScore(symbol=sym) for sym in holding_symbols]
+        sell_candidates = []
+        caution_symbols = []
+        broker_flips = []
 
         watchlist_symbols = set(holding_symbols)
         if args.symbols:
@@ -743,37 +743,37 @@ async def main():
                     output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
 
                     if fund_data or inertia_data:
-                            fd = fund_data or {}
-                            idata = inertia_data or {}
-                            fin = {}
-                            for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
-                                      "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
-                                      "all_time_high", "all_time_low"):
-                                v = fd.get(k)
-                                if v is not None:
-                                    fin[k] = v
-                            for k in ("eps", "pe", "book_value", "roe", "market_cap"):
-                                v = idata.get(k) or fd.get(k)
-                                if v is not None:
-                                    fin[k] = v
-                            for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
-                                v = idata.get(k)
-                                if v is not None:
-                                    fin[k] = v
-                            financials_by_symbol[sym] = fin
-                            w52_source = fd if fd.get("week_52_high") is not None else {}
-                            if w52_source.get("week_52_high") is not None:
-                                ltp_v = w52_source.get("last_traded_price")
-                                dist_pct = None
-                                if ltp_v and w52_source["week_52_high"]:
-                                    try:
-                                        dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
-                                    except (ValueError, ZeroDivisionError, TypeError):
-                                        pass
-                                week_52_high_low[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
-                            sector = fd.get("sector") or idata.get("sector")
-                            if sector:
-                                sector_by_symbol[sym] = sector
+                        fd = fund_data or {}
+                        idata = inertia_data or {}
+                        fin = {}
+                        for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
+                                  "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
+                                  "all_time_high", "all_time_low"):
+                            v = fd.get(k)
+                            if v is not None:
+                                fin[k] = v
+                        for k in ("eps", "pe", "book_value", "roe", "market_cap"):
+                            v = idata.get(k) or fd.get(k)
+                            if v is not None:
+                                fin[k] = v
+                        for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
+                            v = idata.get(k)
+                            if v is not None:
+                                fin[k] = v
+                        financials_by_symbol[sym] = fin
+                        w52_source = fd if fd.get("week_52_high") is not None else {}
+                        if w52_source.get("week_52_high") is not None:
+                            ltp_v = w52_source.get("last_traded_price")
+                            dist_pct = None
+                            if ltp_v and w52_source["week_52_high"]:
+                                try:
+                                    dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
+                                except (ValueError, ZeroDivisionError, TypeError):
+                                    pass
+                            week_52_high_low[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
+                        sector = fd.get("sector") or idata.get("sector")
+                        if sector:
+                            sector_by_symbol[sym] = sector
                 except Exception as e:
                     logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
                     # Abort any pending navigation to prevent cascading failures
@@ -864,13 +864,16 @@ async def main():
                 await login.wait_for_cloudflare(page, timeout_ms=15000)
                 await fetcher.human_delay(3.0, 6.0)
                 all_lock = await fetcher.fetch_promoter_lock()
-                six_months = datetime.now() + timedelta(days=182)
+                today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+                ninety_days_ahead = today + timedelta(days=90)
+                ninety_days_ago = today - timedelta(days=90)
                 filtered = []
                 for item in all_lock:
                     ld = item.get("end_of_lock_period")
                     if ld:
                         try:
-                            if datetime.strptime(ld, "%Y-%m-%d") > six_months:
+                            exp_date = datetime.strptime(ld, "%Y-%m-%d")
+                            if ninety_days_ago <= exp_date <= ninety_days_ahead:
                                 filtered.append(item)
                         except ValueError:
                             continue

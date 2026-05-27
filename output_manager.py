@@ -263,7 +263,7 @@ def compile_gainer_loser(date_str: str, force: bool = False) -> Path | None:
         return [
             entry.get("symbol"),
             _n(entry.get("_50_d_avg_volume")),
-            _n(entry.get("shares_outstnading")),
+            _n(entry.get("shares_outstanding")),
             _n(tp.get("today_price")),
             tp.get("percent_change"),
             tp.get("actual_volume"),
@@ -563,7 +563,7 @@ def compile_promoter_lock(date_str: str, force: bool = False) -> Path | None:
             r.get("price_before_1_month"),
             r.get("price_after_1_month"),
             r.get("mf_lock_date"),
-            _n(md.get("shares_outstnading")),
+            _n(md.get("shares_outstanding")),
             pr.get("close"),
             si.get("formatted_sector"),
         ])
