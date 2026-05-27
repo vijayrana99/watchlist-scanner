@@ -32,10 +32,8 @@ import config
 import logger
 import login
 import fetcher
-import scorer
-import history
 import session_store
-import prompt_builder
+from system_prompt import SYSTEM_PROMPT
 import enricher
 import html_report
 import ai_client
@@ -43,6 +41,14 @@ import output
 import output_manager
 import compiler
 import consolidator
+
+from dataclasses import dataclass
+
+
+@dataclass
+class StockCandidate:
+    symbol: str
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CLI STEP REGISTRY
@@ -300,37 +306,6 @@ def _assemble_raw_data(tier1, tier2, tier3=None):
         raw_data["broker_holding_changes"] = broker_holding_changes
 
     return raw_data
-
-
-def _build_helper_sets(raw_data):
-    TOP_VOLUME_N = 30
-    top_volume_symbols = set()
-    tv = raw_data.get("top_volume")
-    if isinstance(tv, dict):
-        # compact format: data is [[symbol, ...], ...]
-        for row in (tv.get("data") or []):
-            if isinstance(row, list) and row:
-                top_volume_symbols.add(row[0])
-    elif isinstance(tv, list):
-        vol_sorted = sorted(
-            tv,
-            key=lambda x: float(x.get("turn_over_sum", 0) or 0),
-            reverse=True,
-        )
-        for item in vol_sorted[:TOP_VOLUME_N]:
-            if isinstance(item, dict) and item.get("symbol"):
-                top_volume_symbols.add(item["symbol"])
-    top_gainer_symbols = set()
-    if isinstance(raw_data.get("top_gainers"), list):
-        for item in raw_data["top_gainers"]:
-            if isinstance(item, dict) and item.get("symbol"):
-                top_gainer_symbols.add(item["symbol"])
-    top_loser_symbols = set()
-    if isinstance(raw_data.get("top_losers"), list):
-        for item in raw_data["top_losers"]:
-            if isinstance(item, dict) and item.get("symbol"):
-                top_loser_symbols.add(item["symbol"])
-    return top_volume_symbols, top_gainer_symbols, top_loser_symbols
 
 
 def _build_market_summary_by_symbol(raw_data):
@@ -599,7 +574,6 @@ async def main():
 
         # Assemble raw_data for scoring
         raw_data = _assemble_raw_data(tier1, tier2)
-        top_volume_symbols, top_gainer_symbols, top_loser_symbols = _build_helper_sets(raw_data)
         market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)
 
         # --- Scoring REMOVED — using top turnover stocks instead ---
@@ -695,7 +669,7 @@ async def main():
                     break
 
         # Build buy candidates from top turnover (scorer bypass)
-        buy_candidates = [scorer.StockScore(symbol=sym) for sym in holding_symbols]
+        buy_candidates = [StockCandidate(symbol=sym) for sym in holding_symbols]
         sell_candidates = []
         caution_symbols = []
         broker_flips = []
@@ -983,7 +957,7 @@ async def main():
         # Call AI — send compiled.json payload directly for full data
         logger.info("Calling AI for buy/sell ranking...")
         try:
-            buy_system_prompt = prompt_builder.SYSTEM_PROMPT
+            buy_system_prompt = SYSTEM_PROMPT
             buy_user_message = json.dumps(pk, ensure_ascii=False, default=str)
             logger.info(
                 f"[ai] Sending compiled.json directly: {len(buy_system_prompt)} sys chars, "
