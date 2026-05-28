@@ -34,6 +34,7 @@ import login
 import fetcher
 import session_store
 from system_prompt import SYSTEM_PROMPT
+from system_prompt_single import SINGLE_STOCK_SYSTEM_PROMPT
 import enricher
 import html_report
 import ai_client
@@ -41,6 +42,8 @@ import output
 import output_manager
 import compiler
 import consolidator
+import single_stock_compiler
+import single_stock_report
 
 from dataclasses import dataclass
 
@@ -116,6 +119,10 @@ def parse_args():
     parser.add_argument(
         "--from-compiled", action="store_true", default=False,
         help="Skip compilation/scoring — load compiled.json directly for AI analysis.",
+    )
+    parser.add_argument(
+        "--stock", default=None, metavar="SYMBOL",
+        help="Analyze a single stock in depth (e.g., --stock AKJCL).",
     )
     return parser.parse_args()
 
@@ -513,6 +520,53 @@ async def main():
         )
         if args.symbols:
             logger.warning("--symbols has no effect on compile step.")
+        sys.exit(0)
+
+    # --- Single stock deep dive analysis ---
+    if args.stock:
+        symbol = args.stock.upper()
+        logger.info("=" * 60)
+        logger.info(f"Single Stock Deep Dive: {symbol}")
+        logger.info(f"Date: {date_str}")
+        logger.info("=" * 60)
+
+        # Compile single stock payload from cache
+        compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+
+        # Report data availability
+        data_summary = compiled["meta"]["data_summary"]
+        logger.info(f"Data: {data_summary['available']}/{data_summary['total_data_types']} types available")
+        if data_summary["missing_list"]:
+            logger.warning(f"Missing: {', '.join(data_summary['missing_list'][:8])}")
+            if len(data_summary["missing_list"]) > 8:
+                logger.warning(f"... and {len(data_summary['missing_list']) - 8} more")
+
+        # Send to AI
+        pk = compiled["market_data"]
+        user_message = json.dumps(pk, ensure_ascii=False, default=str)
+        logger.info(f"[ai] Sending {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
+
+        try:
+            ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str)
+        except Exception as e:
+            logger.error(f"AI call failed: {e}")
+            ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
+
+        # Save reports
+        json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+        html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
+
+        # Print summary
+        verdict = ai_response.get("verdict", "N/A")
+        confidence = ai_response.get("confidence", "N/A")
+        executive = ai_response.get("executive_summary", "")
+        logger.success(f"Verdict: {verdict} ({confidence})")
+        if executive:
+            logger.info(f"Summary: {executive[:200]}...")
+
+        logger.info(f"JSON: {json_path}")
+        logger.info(f"HTML: {html_path}")
+        logger.success("Single stock analysis complete.")
         sys.exit(0)
 
     # ══════════════════════════════════════════════════════════════════════════

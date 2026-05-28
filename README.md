@@ -209,6 +209,38 @@ python run_analysis.py --steps ai --from-compiled --date 2026-05-17
 
 ---
 
+#### `--stock SYMBOL`
+
+Analyze a single stock in depth. Compiles ALL available data for the target symbol (36 data types) into one payload and sends it to AI for a comprehensive research report. Uses cached data if available, reports missing data types.
+
+**Type:** single stock symbol
+**Output:** `output/enriched/single_stock_{SYM}_{DATE}.json` + `.html`
+
+**Examples:**
+
+```bash
+# Deep-dive analysis of AKJCL using cached data
+python run_analysis.py --stock AKJCL
+
+# Analyze a stock from a past date
+python run_analysis.py --stock NICA --date 2026-05-27
+
+# Force fresh fetch + analysis
+python run_analysis.py --stock API --force
+```
+
+**AI Report includes:**
+- Verdict (BUY/HOLD/SELL) with confidence, target price, stop loss
+- Broker flow analysis (all 5 ranges, flow summary, accumulation/distribution)
+- Price & technical analysis (8-period performance, 52-week position)
+- Fundamental analysis (22 fields: PE, ROE, EPS, growth, alpha/beta)
+- Broker holding changes (4 periods: 1D, 1W, 1M, 6M)
+- Sector growth comparison
+- Risk factors and catalysts
+- 1,200+ word deep dive report (7 sections)
+
+---
+
 ### Common Patterns
 
 ```bash
@@ -224,6 +256,9 @@ python run_analysis.py --steps compile ai --date 2026-05-17
 # Deep-dive into specific stocks
 python run_analysis.py --steps fundamentals stock-financials broker-holdings broker-holding-changes --symbols NICA API
 
+# Single stock deep analysis (full report)
+python run_analysis.py --stock AKJCL
+
 # Just the market overview (no per-stock fetches)
 python run_analysis.py --steps top-accumulation looser-gainer home-summary nepse-index
 
@@ -232,38 +267,34 @@ python run_analysis.py --steps top-accumulation broker-picks looser-gainer
 ```
 
 
-## `test_ai.py` — Standalone AI Test Harness
+## Single Stock Deep Dive
 
-A separate script for testing the AI analysis without running the full pipeline. Uses the latest `compiled.json` from `output/`.
+The `--stock` flag generates a comprehensive research report for any single NEPSE stock. It compiles all 36 available data types (if cached) into one payload and sends it to AI for analysis.
 
 ```
-python test_ai.py [--date YYYY-MM-DD] [--render-only]
+python run_analysis.py --stock SYMBOL [--date YYYY-MM-DD] [--force]
 ```
 
-### Arguments
+### Output Files
 
-| Argument | Description |
-|----------|-------------|
-| *(none)* | Uses latest compiled.json, calls the AI API |
-| `--date YYYY-MM-DD` | Uses compiled.json from a specific date |
-| `--render-only` | Skips API call, renders HTML from existing AI result |
-| `--render-only --date YYYY-MM-DD` | Renders HTML from a specific date's existing result |
+| File | Location | Description |
+|------|----------|-------------|
+| `single_stock_{SYM}_{DATE}.json` | `output/enriched/` | Full AI response + all source data |
+| `single_stock_{SYM}_{DATE}.html` | `output/enriched/` | Interactive HTML report |
 
-### Examples
+### Data Included (36 types)
 
-```bash
-# Full test: call AI and generate HTML
-python test_ai.py
-
-# Test with specific date
-python test_ai.py --date 2026-05-12
-
-# Just re-render HTML from a previous result
-python test_ai.py --render-only
-
-# Re-render HTML for a past date
-python test_ai.py --render-only --date 2026-05-12
-```
+| Category | Data Types |
+|----------|-----------|
+| Fundamentals | stock_fundamentals, tearsheet_inertia, financials_menu |
+| Broker Holdings | 5 ranges (today/week/month/3m/1y) + flow_summary |
+| Broker Flow | broker_holding_changes (1D/1W/1M/6M) |
+| Price Data | price_summary (30 days), price_performance (8 periods) |
+| Financial Statements | stock_financials (full fiscal year data) |
+| Market Context | NEPSE index, home_summary snapshot, top gainers/losers |
+| Broker Activity | top_accumulation, top_distribution, broker_picks |
+| Sector | sector_growth CAGR data |
+| Events | promoter_lock |
 
 
 ## Pipeline Steps Reference
@@ -335,13 +366,12 @@ output/2026-05-17/
 | `output/{date}/compiled.json` | Full compacted data sent to AI |
 | `output/{date}/watchlist.json` | Raw AI response (untouched original) |
 
-### `test_ai.py` output
+### Single Stock output
 
 | File | Description |
 |------|-------------|
-| `output/ai_test_result_{date}.json` | Raw AI response |
-| `output/ai_test_report_{date}.json` | Structured ranked stocks |
-| `output/ai_test_report_{date}.html` | Interactive HTML with all pipeline data per stock |
+| `output/enriched/single_stock_{SYM}_{DATE}.json` | AI analysis + all 36 source data types |
+| `output/enriched/single_stock_{SYM}_{DATE}.html` | Interactive single stock research report |
 
 
 ## How It Works
@@ -350,9 +380,11 @@ output/2026-05-17/
 2. **Fetch global** — Fetches all global steps concurrently (semaphore-limited to `CONCURRENCY_LIMIT`).
 3. **Fetch per-stock** — Auto-selects top turnover stocks (or uses `--symbols`), then fetches per-stock deep data concurrently.
 4. **Compact** — Each API response is immediately compiled to a columnar format (`{schema, columns, data}`), reducing size by 70-90%.
-5. **Compile** — All compacts are consolidated and assembled into `compiled.json` — top turnover stocks with full broker flow, fundamentals, and financial data (price performance excluded from AI payload).
-6. **AI ranking** — OpenRouter receives the top stocks with broker flow as primary signal (Tier 1 brokers 60% weight, Tier 2 25%, Tier 3 15%), plus price data, fundamentals, and financial statements. Returns a ranked watchlist of 1-10 with buy direction, confidence scores, and reasoning.
+5. **Compile** — All compacts are consolidated and assembled into `compiled.json` — top turnover stocks with full broker flow, fundamentals, and financial data.
+6. **AI ranking** — OpenRouter receives the top stocks with broker flow as primary signal. Returns a ranked watchlist of 1-10 with buy direction, confidence scores, and reasoning.
 7. **Output** — Terminal display (rich-formatted tables), JSON file, and HTML report.
+
+**Single stock mode** (`--stock SYMBOL`): Skips the full pipeline. Compiles all 36 available data types for the target symbol from cache, sends to AI with a specialized research prompt, and generates a comprehensive report (JSON + HTML).
 
 
 ## Project Structure
@@ -365,10 +397,13 @@ watchlist-scanner/
 ├── fetcher.py                 # 14+ API endpoint functions + concurrent fetch orchestrators
 ├── prompt_builder.py          # Builds AI user message from compiled.json
 ├── system_prompt.py           # AI system prompt (broker-flow-first ranking rules)
+├── system_prompt_single.py    # AI system prompt (single stock deep dive)
 ├── ai_client.py               # OpenRouter API client with JSON extraction/retry
 ├── output.py                  # Terminal (rich) + JSON + HTML output
 ├── output_manager.py          # Per-call persistence + compact compilers
 ├── compiler.py                # Reads compacts → compiled.json + pre-computes flow_summary
+├── single_stock_compiler.py   # Compiles all 36 data types for single stock analysis
+├── single_stock_report.py     # JSON + HTML report generation for single stock
 ├── consolidator.py            # Merges per-symbol compacts → unified compacts
 ├── enricher.py                # Attaches full source data from compiled.json to AI watchlist response
 ├── html_report.py             # Generates interactive dashboard HTML from enriched JSON
@@ -379,7 +414,6 @@ watchlist-scanner/
 ├── verifier.py                # Stage 3 AI verification pass (inactive)
 ├── output_validator.py        # Post-parse validation of AI output (inactive)
 ├── logger.py                  # Structured logging to console + nepse.log
-├── test_ai.py                 # Standalone AI test harness
 ├── test_api.py                # Quick OpenRouter connectivity test
 ├── test_api_direct.py         # Direct AsyncOpenAI test
 ├── data/
