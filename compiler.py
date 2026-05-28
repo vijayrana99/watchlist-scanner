@@ -212,7 +212,8 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
     instead of doing arithmetic (which LLMs get wrong).
 
     Count, concentration, and top holders use the MONTH range (recent flow
-    matters most). Gain % uses the 1_YEAR range (needs long cost basis).
+    matters most). Gain % is provided for BOTH month and 1_year ranges so
+    the AI doesn't mix them up.
     """
     for sym, bh in broker_holdings.items():
         ranges = bh.get("ranges") or {}
@@ -231,18 +232,18 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
                 year_gain[row[0]] = g if isinstance(g, (int, float)) else 0
 
         # Collect brokers with positive hold_qty in month
-        holding = []  # (id, hold_qty, gain_pct from 1_year)
+        holding = []  # (id, hold_qty, gain_month, gain_1y)
         buying_ids = set()
         for row in month_brokers:
             if not isinstance(row, list) or len(row) < 8:
                 continue
             bid = row[0]
             qty = row[5]
-            # Gain from 1_year cost basis (fall back to month if unavailable)
-            gain = year_gain.get(bid, row[7])
+            gain_m = row[7] if isinstance(row[7], (int, float)) else 0
+            gain_y = year_gain.get(bid, 0)
             if isinstance(qty, (int, float)) and qty > 0:
                 buying_ids.add(bid)
-                holding.append((bid, qty, gain if isinstance(gain, (int, float)) else 0))
+                holding.append((bid, qty, gain_m, gain_y))
 
         holding.sort(key=lambda x: x[1], reverse=True)
         total = sum(h[1] for h in holding)
@@ -250,23 +251,30 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
         concentration = round((holding[0][1] / total * 100), 1) if total > 0 and holding else 0
 
         top_holders = [
-            {"broker_id": h[0], "hold_qty": h[1], "gain_pct": round(h[2], 2)}
+            {
+                "broker_id": h[0],
+                "hold_qty": h[1],
+                "gain_month": round(h[2], 2),
+                "gain_1y": round(h[3], 2),
+            }
             for h in holding[:3]
         ]
 
         top5 = holding[:5]
-        avg_gain = round(sum(h[2] for h in top5) / len(top5), 2) if top5 else 0
+        avg_gain_m = round(sum(h[2] for h in top5) / len(top5), 2) if top5 else 0
+        avg_gain_y = round(sum(h[3] for h in top5) / len(top5), 2) if top5 else 0
 
         bh["flow_summary"] = {
             "_note": (
                 "Pre-computed by Python — read directly, do NOT recalculate. "
                 "Count, concentration, top_holders from month range. "
-                "avg_gain_pct from 1_year cost basis."
+                "gain_month = gain on month position. gain_1y = gain on 1-year cost basis."
             ),
             "buying_broker_count": len(buying_ids),
             "holding_concentration_pct": concentration,
             "top_holders": top_holders,
-            "avg_gain_pct": avg_gain,
+            "avg_gain_month": avg_gain_m,
+            "avg_gain_1y": avg_gain_y,
         }
 
 
@@ -422,7 +430,8 @@ def compile(date_str: str) -> dict:
                     "Intermediate brokers are trimmed. flow_summary is pre-computed "
                     "— read directly, do NOT recalculate. "
                     "Count/concentration/top_holders use month range (recent flow). "
-                    "avg_gain_pct uses 1_year cost basis for meaningful gain."
+                    "gain_month = gain on month position. gain_1y = gain on 1_year cost basis. "
+                    "avg_gain_month = avg of top 5 month gains. avg_gain_1y = avg of top 5 1-year gains."
                 ),
                 "week_52_high_low": (
                     "dist_high_pct computed in Python: "

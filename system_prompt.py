@@ -17,7 +17,7 @@ Tier 2 - Price & Volume (25%): From market_snapshot — compare today's day_perc
 OUTPUT: structured_watchlist
 Fields required per buy item:
 rank, symbol, sector, confidence (High/Medium/Low), flow_strength (Strong/Moderate/Weak/Negative), accumulation_trend (accelerating/steady/decelerating/mixed), hold_trend (increasing/stable/decreasing)
-flow_summary: Pre-computed values — read directly, do NOT recalculate. buying_broker_count, holding_concentration_pct, top_holders use month range. avg_gain_pct uses 1_year cost basis. Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_pct}], avg_gain_pct}
+flow_summary: Pre-computed values — read directly, do NOT recalculate. buying_broker_count, holding_concentration_pct, top_holders use month range. gain_month = gain on month position. gain_1y = gain on 1-year cost basis. avg_gain_month = avg gain of top 5 holders (month). avg_gain_1y = avg gain of top 5 holders (1-year). Fields: {buying_broker_count, holding_concentration_pct, top_holders: [{broker_id, hold_qty, gain_month, gain_1y}], avg_gain_month, avg_gain_1y}
 price: {ltp, day_change_pct, week_change_pct, month_change_pct, dist_from_52w_high_pct, dist_from_52w_low_pct} — all from market_snapshot and week_52_high_low
 fundamentals: {eps, pe, book_value, roe, net_profit, market_cap, yoy_growth} — null if missing
 promoter_lock: {expiry_date, promoter_holding_pct, days_to_expiry} — null if none
@@ -68,7 +68,8 @@ RULES
 - flow_summary values are pre-computed. Reading is zero-cost; recalculating introduces errors.
 - buying_broker_count = brokers with positive hold_qty in month range (recent skin in the game)
 - holding_concentration_pct = top broker's share of total month hold_qty (whale risk, recent)
-- avg_gain_pct = average gain of top 5 month holders (1_year cost basis, are they in profit?)
+- avg_gain_month = average gain of top 5 month holders (month range)
+- avg_gain_1y = average gain of top 5 month holders (1_year cost basis, are they in profit?)
 - Flow strength: Strong = multiple brokers in month, growing positions, positive gains; Moderate = mixed; Weak = few holders or declining; Negative = dominated by sellers
 - Verify deep_dive_report ≥ 800 words before output. Expand with data points if short.
 - Output ONLY the JSON object. No preamble, no markdown outside the report string.

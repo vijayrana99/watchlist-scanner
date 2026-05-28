@@ -908,8 +908,8 @@ function buildHoldingsTable(stock) {
     const brokers = (rdata.brokers || []).slice();
     // Top Holders — sorted by hold_qty desc
     const holders = brokers.slice().sort((a,b) => (b[5]||0) - (a[5]||0)).slice(0, 10);
-    // Top Sellers — sorted by sell_qty desc
-    const sellers = brokers.slice().sort((a,b) => (b[3]||0) - (a[3]||0)).filter(b => (b[3]||0) > 0).slice(0, 10);
+    // Top Sellers — sorted by hold_qty ascending (most negative = biggest net seller)
+    const sellers = brokers.slice().sort((a,b) => (a[5]||0) - (b[5]||0)).filter(b => (b[5]||0) < 0).slice(0, 10);
     const isActive = i === 0;
     return `<div class="bh-panel${isActive?' active':''}" id="${uid}_${r}">
       <div class="bh-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
