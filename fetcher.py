@@ -626,6 +626,20 @@ async def fetch_dividend_history() -> list[dict]:
 
     return []
 
+
+async def fetch_dividend(symbol: str) -> dict:
+    """
+    Fetches dividend history for a single stock.
+    Uses the per-stock dividend endpoint: /sastoshare/tearsheet/filter/dividend
+    """
+    logger.debug(f"Fetching dividend for {symbol}...")
+    params = {"fsk": config.FSK, "symbol": symbol}
+    data = await _get(config.ENDPOINT_DIVIDEND, params)
+    if isinstance(data, dict):
+        return data
+    return {}
+
+
 async def fetch_promoter_lock() -> list[dict]:
     """
     Fetches promoter lock-in period information for all stocks.

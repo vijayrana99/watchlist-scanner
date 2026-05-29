@@ -539,7 +539,7 @@ async def main():
         # Step 2: Fetch missing data if needed
         per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
                           "bh_month", "bh_3m", "bh_changes", "price_summary",
-                          "price_perf", "stock_financials", "fin_menu"}
+                          "price_perf", "stock_financials", "fin_menu", "dividend"}
         per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
         missing_count = total - available
 

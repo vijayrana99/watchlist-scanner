@@ -52,6 +52,7 @@ ENDPOINT_PRICE_PERFORMANCE = "/sastoshare/tearsheet/filter/price-performance"
 ENDPOINT_UPCOMING_EVENTS = None
 ENDPOINT_SECTOR_GROWTH = "/sastoshare/tearsheet/filter/growth"
 ENDPOINT_TEARSHEET = "/sastoshare/tearsheet"
+ENDPOINT_DIVIDEND = "/sastoshare/tearsheet/filter/dividend"
 
 KNOWN_SECTORS = [
     "BANKING", "DEVBANK", "HYDROPOWER", "MANUFACTURE", "FINANCE",

@@ -33,6 +33,7 @@ _PER_STOCK_FILES = [
     ("price_performance__{SYM}.json", "price_perf"),
     ("stock_financials__{SYM}.json", "stock_financials"),
     ("financials_menu__{SYM}.json", "fin_menu"),
+    ("dividend__{SYM}.json", "dividend"),
 ]
 
 # Compact files per-symbol
@@ -50,12 +51,6 @@ _GLOBAL_FILES = [
     ("home_summary.json", "home_summary"),
     ("looser_gainer__gainer.json", "gainers"),
     ("looser_gainer__looser.json", "losers"),
-    ("top_accumulation__today.json", "accum_today"),
-    ("top_accumulation__1_week.json", "accum_1w"),
-    ("top_accumulation__2_week.json", "accum_2w"),
-    ("top_distribution__today.json", "dist_today"),
-    ("top_distribution__1_week.json", "dist_1w"),
-    ("top_distribution__2_week.json", "dist_2w"),
     ("promoter_lock.json", "promoter_lock"),
 ]
 
@@ -64,11 +59,7 @@ _GLOBAL_COMPACTS = [
     ("nepse_index_compact.json", "nepse_compact"),
     ("home_summary_compact.json", "hs_compact"),
     ("gainer_loser_compact.json", "gl_compact"),
-    ("top_accumulation_compact.json", "ta_compact"),
-    ("top_distribution_compact.json", "td_compact"),
     ("promoter_lock_compact.json", "pl_compact"),
-    ("broker_picks_compact.json", "bp_compact"),
-    ("sector_growth_compact.json", "sg_compact"),
 ]
 
 # Broker picks raw files (need to scan all brokers)
@@ -320,58 +311,19 @@ def _load_financials_menu(date_str: str, symbol: str) -> list | None:
     return _load_raw(date_str, f"financials_menu__{symbol}.json")
 
 
-def _extract_symbol_from_accumulation(accum_data: dict, symbol: str) -> dict:
-    """Find which brokers are accumulating this symbol."""
-    result = {}
-    for period, brokers in accum_data.items():
-        if not isinstance(brokers, dict):
-            continue
-        period_matches = {}
-        for broker_id, stocks in brokers.items():
-            if isinstance(stocks, list):
-                for s in stocks:
-                    if isinstance(s, list) and len(s) >= 3 and s[0] == symbol:
-                        period_matches[broker_id] = {"qty": s[1], "pct_of_broker": s[2]}
-                    elif isinstance(s, dict) and s.get("symbol") == symbol:
-                        period_matches[broker_id] = {"qty": s.get("qty"), "pct_of_broker": s.get("percent")}
-        if period_matches:
-            result[period] = period_matches
-    return result
-
-
-def _extract_symbol_from_distribution(dist_data: dict, symbol: str) -> dict:
-    """Find which brokers are distributing this symbol."""
-    return _extract_symbol_from_accumulation(dist_data, symbol)
-
-
-def _extract_symbol_from_broker_picks(bp_compact: dict, symbol: str) -> dict:
-    """Find which brokers picked this symbol."""
-    result = {}
-    brokers = bp_compact.get("brokers", {}) if isinstance(bp_compact, dict) else {}
-    for broker_id, periods in brokers.items():
-        if not isinstance(periods, dict):
-            continue
-        broker_picks = {}
-        for period, data in periods.items():
-            if not isinstance(data, dict):
-                continue
-            for side in ("top_buy", "top_sell"):
-                entries = data.get(side, [])
-                for e in entries:
-                    if isinstance(e, dict) and e.get("symbol") == symbol:
-                        broker_picks[period] = {"side": side, **e}
-            if broker_picks:
-                result[broker_id] = broker_picks
-    return result
-
-
-def _extract_symbol_from_sector_growth(sg_compact: dict, sector: str) -> dict:
-    """Get sector growth data for the stock's sector."""
-    if not isinstance(sg_compact, dict):
-        return {}
-    # Normalize sector name: "Hydro Power" -> "HYDROPOWER"
-    sector_key = sector.upper().replace(" ", "").replace("-", "")
-    return sg_compact.get(sector_key, {})
+def _load_dividend(date_str: str, symbol: str) -> list:
+    """Load dividend history for a stock."""
+    raw = _load_raw(date_str, f"dividend__{symbol}.json")
+    if raw and isinstance(raw, dict):
+        divs = raw.get("dividend", [])
+        if isinstance(divs, list):
+            # Clean status HTML tags
+            for d in divs:
+                if isinstance(d, dict) and "status" in d:
+                    import re as _re
+                    d["status"] = _re.sub(r"<[^>]+>", "", d.get("status", ""))
+            return divs
+    return []
 
 
 def _check_gainer_loser(gl_compact: dict, symbol: str) -> dict:
@@ -503,6 +455,9 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
     stock_financials = _load_stock_financials(date_str, symbol)
     fin_menu = _load_financials_menu(date_str, symbol)
 
+    # Load dividend history
+    dividend_history = _load_dividend(date_str, symbol)
+
     # Load global market context
     nepse_raw = _load_raw(date_str, "nepse_index__NEPSE.json") or []
     if isinstance(nepse_raw, list) and nepse_raw:
@@ -528,30 +483,6 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
         _load_raw(date_str, "home_summary_compact.json") or {}, symbol
     )
 
-    # Load accumulation/distribution for this symbol
-    accum_data = {}
-    for rng in ("today", "1_week", "2_week"):
-        raw = _load_raw(date_str, f"top_accumulation__{rng}.json")
-        if raw and isinstance(raw, dict):
-            accum_data[rng] = raw
-
-    dist_data = {}
-    for rng in ("today", "1_week", "2_week"):
-        raw = _load_raw(date_str, f"top_distribution__{rng}.json")
-        if raw and isinstance(raw, dict):
-            dist_data[rng] = raw
-
-    symbol_accum = _extract_symbol_from_accumulation(accum_data, symbol)
-    symbol_dist = _extract_symbol_from_distribution(dist_data, symbol)
-
-    # Load broker picks for this symbol
-    bp_compact = _load_raw(date_str, "broker_picks_compact.json") or {}
-    symbol_bp = _extract_symbol_from_broker_picks(bp_compact, symbol)
-
-    # Load sector growth
-    sg_compact = _load_raw(date_str, "sector_growth_compact.json") or {}
-    sector_growth = _extract_symbol_from_sector_growth(sg_compact, sector)
-
     # Check gainer/loser status
     gl_compact = _load_raw(date_str, "gainer_loser_compact.json") or {}
     gl_status = _check_gainer_loser(gl_compact, symbol)
@@ -562,7 +493,7 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
     promoter_lock_data = pl_compact.get("promoter_unlock", []) if isinstance(pl_compact, dict) else []
     symbol_promoter = [r for r in promoter_lock_data if isinstance(r, list) and len(r) > 0 and r[0] == symbol]
 
-    # Build payload
+    # Build payload (only fields that are actually populated for single stock)
     market_data = {
         "symbol": symbol,
         "sector": sector,
@@ -576,13 +507,10 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
         "stock_financials": stock_financials,
         "financials_menu": fin_menu,
         "market_snapshot": symbol_snapshot,
-        "top_accumulation": symbol_accum,
-        "top_distribution": symbol_dist,
-        "broker_picks": symbol_bp,
-        "sector_growth": sector_growth,
         "is_top_gainer": gl_status.get("is_top_gainer", False),
         "is_top_loser": gl_status.get("is_top_loser", False),
         "promoter_lock": symbol_promoter,
+        "dividend_history": dividend_history,
     }
 
     # Compute data freshness
@@ -759,6 +687,16 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
             logger.info(f"[single_stock] financials menu -> saved")
         except Exception as e:
             logger.warning(f"[single_stock] financials menu failed: {e}")
+
+    # --- Dividend history ---
+    if force or not status.get("dividend", {}).get("exists"):
+        try:
+            await fetcher.human_delay(2.0, 4.0)
+            div = await fetcher.fetch_dividend(symbol)
+            output_manager.save_json(div, date_str, f"dividend__{symbol}.json", force=True)
+            logger.info(f"[single_stock] dividend -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] dividend failed: {e}")
 
     logger.success(f"[single_stock] Fetch complete for {symbol}")
 
