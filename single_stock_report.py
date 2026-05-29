@@ -18,8 +18,8 @@ import logger
 
 def save_single_stock_json(compiled: dict, ai_response: dict, date_str: str, symbol: str) -> Path:
     """Save the combined compiled + AI response as JSON."""
-    enriched_dir = config.OUTPUT_DIR / "enriched"
-    enriched_dir.mkdir(parents=True, exist_ok=True)
+    single_dir = config.OUTPUT_DIR / "single-stock"
+    single_dir.mkdir(parents=True, exist_ok=True)
 
     output = {
         "meta": {
@@ -32,11 +32,11 @@ def save_single_stock_json(compiled: dict, ai_response: dict, date_str: str, sym
         "source_data": compiled.get("market_data", {}),
     }
 
-    path = enriched_dir / f"single_stock_{symbol}_{date_str}.json"
+    path = single_dir / f"{symbol}_{date_str}_report.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
 
-    logger.info(f"[single_stock] JSON report saved -> {path.name}")
+    logger.info(f"[single_stock] JSON report saved -> {path}")
     return path
 
 
@@ -44,14 +44,14 @@ def save_single_stock_html(ai_response: dict, compiled: dict, date_str: str, sym
     """Generate a single-stock HTML report."""
     html = _build_html(ai_response, compiled, date_str, symbol)
 
-    enriched_dir = config.OUTPUT_DIR / "enriched"
-    enriched_dir.mkdir(parents=True, exist_ok=True)
-    path = enriched_dir / f"single_stock_{symbol}_{date_str}.html"
+    single_dir = config.OUTPUT_DIR / "single-stock"
+    single_dir.mkdir(parents=True, exist_ok=True)
+    path = single_dir / f"{symbol}_{date_str}_report.html"
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
 
-    logger.info(f"[single_stock] HTML report saved -> {path.name}")
+    logger.info(f"[single_stock] HTML report saved -> {path}")
     return path
 
 

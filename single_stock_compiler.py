@@ -155,12 +155,30 @@ def _load_fundamentals(date_str: str, symbol: str) -> dict:
     return fin
 
 
+def _expand_broker_schema(bh: dict) -> dict:
+    """Rename shortcut schema fields to full names."""
+    if not isinstance(bh, dict):
+        return bh
+    schema = bh.get("schema", [])
+    mapping = {
+        "buy_qty": "buy_quantity",
+        "buy_avg": "buy_average_price",
+        "sell_qty": "sell_quantity",
+        "sell_avg": "sell_average_price",
+        "hold_qty": "hold_quantity",
+        "hold_avg": "hold_average_price",
+        "gain_pct": "gain_percent",
+    }
+    bh["schema"] = [mapping.get(s, s) for s in schema]
+    return bh
+
+
 def _load_broker_holdings(date_str: str, symbol: str, skip_1y_if_large: bool = True) -> dict:
     """Load broker holdings from compact file, or build from raw if compact missing."""
     # Try compact first
     compact = _load_raw(date_str, f"broker_holdings_{symbol}_compact.json")
     if compact and isinstance(compact, dict):
-        return compact
+        return _expand_broker_schema(compact)
 
     # Build from raw files
     ranges = {}
@@ -173,14 +191,13 @@ def _load_broker_holdings(date_str: str, symbol: str, skip_1y_if_large: bool = T
                 logger.info(f"[single_stock] Skipping 1_year raw data for {symbol} ({len(fs):,} trades, too large)")
                 ranges[rng] = {"ltp": raw.get("ltp"), "brokers": [], "_note": f"Skipped: {len(fs):,} trades exceeds 5000 limit"}
                 continue
-            # Aggregate from floor sheet
             brokers = _aggregate_floor_sheet(fs, raw.get("ltp"))
             ranges[rng] = {"ltp": raw.get("ltp"), "brokers": brokers}
 
     if not ranges:
         return {}
 
-    schema = ["broker", "buy_qty", "buy_avg", "sell_qty", "sell_avg", "hold_qty", "hold_avg", "gain_pct"]
+    schema = ["broker", "buy_quantity", "buy_average_price", "sell_quantity", "sell_average_price", "hold_quantity", "hold_average_price", "gain_percent"]
     return {"schema": schema, "ranges": ranges}
 
 
@@ -268,15 +285,34 @@ def _load_price_performance(date_str: str, symbol: str) -> dict:
 
 
 def _load_stock_financials(date_str: str, symbol: str) -> dict:
-    """Load full financial statements."""
-    compact = _load_raw(date_str, f"stock_financials_{symbol}_compact.json")
-    if compact and isinstance(compact, dict):
-        return compact
-
+    """Load financial statements, keeping latest 3 fiscal years (single stock only)."""
     raw = _load_raw(date_str, f"stock_financials__{symbol}.json")
-    if raw and isinstance(raw, dict):
-        return raw
-    return {}
+    if not raw or not isinstance(raw, list):
+        # Fall back to compact if raw missing
+        compact = _load_raw(date_str, f"stock_financials_{symbol}_compact.json")
+        if compact and isinstance(compact, dict):
+            return compact
+        return {}
+
+    schema = ["fiscal_year_value", "fiscal_year", "sector", "particular", "value"]
+    by_year: dict[str, list] = {}
+    for row in raw:
+        fyv = str(row.get("fiscal_year_value", ""))
+        if fyv and fyv != "72073":
+            by_year.setdefault(fyv, []).append([
+                fyv,
+                row.get("fiscal_year"),
+                row.get("sector"),
+                row.get("particular"),
+                row.get("value"),
+            ])
+
+    recent_3 = sorted(by_year.keys(), reverse=True)[:3]
+    rows = []
+    for fy in recent_3:
+        rows.extend(by_year[fy])
+
+    return {"schema": schema, "data": rows, "fiscal_years_included": recent_3}
 
 
 def _load_financials_menu(date_str: str, symbol: str) -> list | None:
@@ -400,7 +436,7 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
     concentration = round((holding[0][1] / total * 100), 1) if total > 0 and holding else 0
 
     top_holders = [
-        {"broker_id": h[0], "hold_qty": h[1], "gain_month": round(h[2], 2), "gain_1y": round(h[3], 2)}
+        {"broker_id": h[0], "hold_quantity": h[1], "gain_month": round(h[2], 2), "gain_1y": round(h[3], 2)}
         for h in holding[:5]
     ]
 
@@ -455,7 +491,12 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
     broker_holding_changes = _load_broker_holding_changes(date_str, symbol)
 
     # Load price data
-    price_summary = _load_price_summary(date_str, symbol)
+    price_summary_raw = _load_price_summary(date_str, symbol)
+    price_summary = {
+        "schema": ["date", "close_price", "volume"],
+        "_note": "Daily price and volume history. Last 30 trading days.",
+        "data": price_summary_raw,
+    } if price_summary_raw else []
     price_performance = _load_price_performance(date_str, symbol)
 
     # Load financial statements
@@ -622,7 +663,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
             config.BASE_API_URL + f"/sastoshare/tearsheet/{symbol}",
             wait_until="domcontentloaded", timeout=30000,
         )
-        await fetcher.human_delay(2.0, 5.0)
+        await fetcher.human_delay(4.0, 10.0)
     except Exception as e:
         logger.warning(f"[single_stock] Tearsheet navigation for {symbol}: {e}")
 
@@ -651,11 +692,11 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
         for date_range in config.BROKER_HOLDING_RANGES:
             try:
                 if date_range == "1_year":
-                    await asyncio.sleep(3)
+                    await asyncio.sleep(6)
                 elif date_range == "3_month":
-                    await fetcher.human_delay(2.0, 4.0)
+                    await fetcher.human_delay(4.0, 8.0)
                 else:
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(1.0)
                 holdings = await fetcher.fetch_broker_holdings(symbol, date_range)
                 broker_holdings[date_range] = holdings
                 output_manager.save_json(holdings, date_str, f"broker_holdings__{symbol}__{date_range}.json", force=True)
@@ -668,6 +709,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     # --- Broker holding changes ---
     if force or not status.get("bh_changes", {}).get("exists"):
         try:
+            await asyncio.sleep(1.0)
             bhc = await fetcher.fetch_broker_holding_changes(symbol)
             output_manager.save_json(bhc, date_str, f"broker_holding_changes__{symbol}.json", force=True)
             output_manager.compile_broker_holding_changes(date_str, symbol, force=True)
@@ -678,6 +720,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     # --- Price summary ---
     if force or not status.get("price_summary", {}).get("exists"):
         try:
+            await fetcher.human_delay(2.0, 4.0)
             ps = await fetcher.fetch_price_summary(symbol)
             output_manager.save_json(ps, date_str, f"price_summary__{symbol}.json", force=True)
             output_manager.compile_price_summary(date_str, symbol, force=True)
@@ -688,6 +731,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     # --- Price performance ---
     if force or not status.get("price_perf", {}).get("exists"):
         try:
+            await fetcher.human_delay(2.0, 4.0)
             pp = await fetcher.fetch_price_performance(symbol)
             output_manager.save_json(pp, date_str, f"price_performance__{symbol}.json", force=True)
             output_manager.compile_price_performance(date_str, symbol, force=True)
@@ -698,6 +742,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     # --- Stock financials ---
     if force or not status.get("stock_financials", {}).get("exists"):
         try:
+            await fetcher.human_delay(2.0, 4.0)
             sf = await fetcher.fetch_stock_financials(symbol)
             output_manager.save_json(sf, date_str, f"stock_financials__{symbol}.json", force=True)
             output_manager.compile_stock_financials(date_str, symbol, force=True)
@@ -708,6 +753,7 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     # --- Financials menu ---
     if force or not status.get("fin_menu", {}).get("exists"):
         try:
+            await fetcher.human_delay(2.0, 4.0)
             fm = await fetcher.fetch_financials_menu(symbol)
             output_manager.save_json(fm, date_str, f"financials_menu__{symbol}.json", force=True)
             logger.info(f"[single_stock] financials menu -> saved")
@@ -741,6 +787,7 @@ async def fetch_global_context(page, date_str: str, force: bool = False) -> None
             logger.info(f"[single_stock] NEPSE index -> saved")
         except Exception as e:
             logger.warning(f"[single_stock] NEPSE index failed: {e}")
+        await fetcher.human_delay(3.0, 6.0)
 
     # --- Home summary ---
     if _needs("home_summary.json"):
@@ -751,6 +798,7 @@ async def fetch_global_context(page, date_str: str, force: bool = False) -> None
             logger.info(f"[single_stock] home summary -> saved")
         except Exception as e:
             logger.warning(f"[single_stock] home summary failed: {e}")
+        await fetcher.human_delay(3.0, 6.0)
 
     # --- Gainer/loser ---
     for lt in ("gainer", "looser"):
@@ -764,6 +812,7 @@ async def fetch_global_context(page, date_str: str, force: bool = False) -> None
                 logger.info(f"[single_stock] {lt} -> saved")
             except Exception as e:
                 logger.warning(f"[single_stock] {lt} failed: {e}")
+            await fetcher.human_delay(2.0, 4.0)
 
     # --- Promoter lock ---
     if _needs("promoter_lock.json"):

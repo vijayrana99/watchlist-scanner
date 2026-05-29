@@ -558,9 +558,28 @@ async def main():
         else:
             logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
 
-        # Step 3: Compile payload
-        logger.info("[3/5] Compiling payload...")
-        compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+        # Step 3: Compile payload (or load cached)
+        compiled_path = f"{symbol}_{date_str}_compiled.json"
+        from pathlib import Path as _Path
+        single_dir = config.OUTPUT_DIR / "single-stock"
+        single_dir.mkdir(parents=True, exist_ok=True)
+        cached_compiled_path = single_dir / compiled_path
+
+        cached_compiled = None
+        if not args.force and cached_compiled_path.exists():
+            with open(cached_compiled_path) as f:
+                cached_compiled = json.load(f)
+
+        if cached_compiled and not args.force:
+            logger.info("[3/5] Loading cached compiled payload...")
+            compiled = cached_compiled
+        else:
+            logger.info("[3/5] Compiling payload...")
+            compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+            with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+            logger.info(f"  Saved -> {cached_compiled_path}")
+
         data_summary = compiled["meta"]["data_summary"]
 
         if data_summary["missing_list"]:

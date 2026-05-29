@@ -381,10 +381,11 @@ output/2026-05-17/
 
 ### Single Stock output
 
-| File | Description |
-|------|-------------|
-| `output/enriched/single_stock_{SYM}_{DATE}.json` | AI analysis + all 36 source data types |
-| `output/enriched/single_stock_{SYM}_{DATE}.html` | Interactive single stock research report |
+| File | Location | Description |
+|------|----------|-------------|
+| `{SYM}_{DATE}_compiled.json` | `output/single-stock/` | Full compiled payload sent to AI (compact JSON) |
+| `{SYM}_{DATE}_report.json` | `output/single-stock/` | AI analysis + all 36 source data types |
+| `{SYM}_{DATE}_report.html` | `output/single-stock/` | Interactive single stock research report |
 
 
 ## How It Works
