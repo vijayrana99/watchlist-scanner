@@ -38,7 +38,8 @@ All configuration lives in `.env` (never committed). Required variables must be 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OPENROUTER_MODEL` | `openai/gpt-oss-120b` | AI model identifier (any OpenRouter model) |
+| `OPENROUTER_MODEL` | `openai/gpt-oss-120b` | AI model for main pipeline (any OpenRouter model) |
+| `SINGLE_STOCK_MODEL` | (same as OPENROUTER_MODEL) | AI model for single stock analysis (`--stock`) |
 | `OPENROUTER_MAX_TOKENS` | `8000` | Max AI response tokens |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL |
 | `HEADLESS` | `true` | Run browser in headless mode (`true` / `false`) |
@@ -211,21 +212,22 @@ python run_analysis.py --steps ai --from-compiled --date 2026-05-17
 
 #### `--stock SYMBOL`
 
-Analyze a single stock in depth. Compiles ALL available data for the target symbol (36 data types) into one payload and sends it to AI for a comprehensive research report. Uses cached data if available, reports missing data types.
+Analyze a single stock in depth. Compiles ALL available data for the target symbol (36 data types) into one payload and sends it to AI for a comprehensive research report. Auto-fetches missing per-stock data via browser if not cached. Skips browser if all per-stock data is already cached.
 
 **Type:** single stock symbol
+**Model:** uses `SINGLE_STOCK_MODEL` env var (defaults to `OPENROUTER_MODEL`)
 **Output:** `output/enriched/single_stock_{SYM}_{DATE}.json` + `.html`
 
 **Examples:**
 
 ```bash
-# Deep-dive analysis of AKJCL using cached data
+# Deep-dive analysis (uses cache, fetches missing data)
 python run_analysis.py --stock AKJCL
 
 # Analyze a stock from a past date
 python run_analysis.py --stock NICA --date 2026-05-27
 
-# Force fresh fetch + analysis
+# Force re-fetch all data + analysis
 python run_analysis.py --stock API --force
 ```
 
@@ -235,9 +237,20 @@ python run_analysis.py --stock API --force
 - Price & technical analysis (8-period performance, 52-week position)
 - Fundamental analysis (22 fields: PE, ROE, EPS, growth, alpha/beta)
 - Broker holding changes (4 periods: 1D, 1W, 1M, 6M)
+- Full financial statements (stock_financials)
+- Financials menu (available fiscal years)
 - Sector growth comparison
 - Risk factors and catalysts
 - 1,200+ word deep dive report (7 sections)
+
+**Progress logging:**
+```
+[1/5] Checking cache...
+[2/5] Data: 26/36 — per-stock cached, skip fetch
+[3/5] Compiling payload...
+[4/5] Calling AI...
+[5/5] Saving reports...
+```
 
 ---
 

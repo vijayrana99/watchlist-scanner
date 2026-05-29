@@ -567,3 +567,213 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
         },
         "market_data": market_data,
     }
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ON-DEMAND FETCH — Fetches missing data for a single stock via browser
+# ══════════════════════════════════════════════════════════════════════════════
+
+_STOCK_PER_STEP_NAMES = {
+    "fundamentals",
+    "broker-holdings",
+    "broker-holding-changes",
+    "price-summary",
+    "price-performance",
+    "stock-financials",
+    "financials-menu",
+}
+
+
+async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False) -> None:
+    """
+    Fetch all per-stock data for a single symbol via the browser page.
+
+    Skips data that already exists in cache (unless force=True).
+    Saves raw files + runs compact compilers for each data type.
+    """
+    import asyncio
+    import fetcher
+
+    logger.info(f"[single_stock] Fetching data for {symbol} on {date_str}...")
+
+    status = check_stock_data(date_str, symbol)
+    per_stock_missing = [k for k, v in status.items() if not v["exists"]
+                         and not k.startswith("bh_1y_compact")  # don't check compacts individually
+                         and not k.endswith("_compact")]
+
+    if not force:
+        still_needed = [k for k, v in status.items() if not v["exists"]
+                        and not k.startswith(("bh_1y",))  # skip 1_year compact
+                        and not k.endswith("_compact")]
+        per_stock_missing = [k for k in status if k in [v[1] for v in _PER_STOCK_FILES]
+                             and not status[k]["exists"]]
+    else:
+        per_stock_missing = [v[1] for v in _PER_STOCK_FILES]
+
+    if not per_stock_missing and not force:
+        logger.info(f"[single_stock] All data already cached for {symbol}")
+        return
+
+    logger.info(f"[single_stock] Fetching {len(per_stock_missing)} data types for {symbol}")
+
+    # Navigate to tearsheet page for fundamentals + inertia
+    try:
+        await page.goto(
+            config.BASE_API_URL + f"/sastoshare/tearsheet/{symbol}",
+            wait_until="domcontentloaded", timeout=30000,
+        )
+        await fetcher.human_delay(2.0, 5.0)
+    except Exception as e:
+        logger.warning(f"[single_stock] Tearsheet navigation for {symbol}: {e}")
+
+    # --- Fundamentals ---
+    if force or not status.get("fundamentals", {}).get("exists"):
+        try:
+            fund_data = await fetcher.fetch_stock_fundamentals(symbol)
+            output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{symbol}.json", force=True)
+            logger.info(f"[single_stock] fundamentals -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] fundamentals failed: {e}")
+
+    # --- Tearsheet inertia (DOM scrape, needs page on tearsheet) ---
+    if force or not status.get("inertia", {}).get("exists"):
+        try:
+            inertia_data = await fetcher.fetch_tearsheet_inertia(symbol)
+            output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{symbol}.json", force=True)
+            logger.info(f"[single_stock] inertia -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] inertia failed: {e}")
+
+    # --- Broker holdings (5 ranges, sequential with delays) ---
+    if force or not any(status.get(name, {}).get("exists") for name in ["bh_today", "bh_week", "bh_month", "bh_3m"]):
+        logger.info(f"[single_stock] Fetching broker holdings for {symbol}...")
+        broker_holdings = {}
+        for date_range in config.BROKER_HOLDING_RANGES:
+            try:
+                if date_range == "1_year":
+                    await asyncio.sleep(3)
+                elif date_range == "3_month":
+                    await fetcher.human_delay(2.0, 4.0)
+                else:
+                    await asyncio.sleep(0.5)
+                holdings = await fetcher.fetch_broker_holdings(symbol, date_range)
+                broker_holdings[date_range] = holdings
+                output_manager.save_json(holdings, date_str, f"broker_holdings__{symbol}__{date_range}.json", force=True)
+            except Exception as e:
+                logger.warning(f"[single_stock] broker holdings {date_range} failed: {e}")
+                broker_holdings[date_range] = {"floor_sheet": [], "ltp": None}
+        output_manager.compile_broker_holdings(date_str, symbol, force=True, data_by_range=broker_holdings)
+        logger.info(f"[single_stock] broker holdings -> saved + compiled")
+
+    # --- Broker holding changes ---
+    if force or not status.get("bh_changes", {}).get("exists"):
+        try:
+            bhc = await fetcher.fetch_broker_holding_changes(symbol)
+            output_manager.save_json(bhc, date_str, f"broker_holding_changes__{symbol}.json", force=True)
+            output_manager.compile_broker_holding_changes(date_str, symbol, force=True)
+            logger.info(f"[single_stock] broker holding changes -> saved + compiled")
+        except Exception as e:
+            logger.warning(f"[single_stock] broker holding changes failed: {e}")
+
+    # --- Price summary ---
+    if force or not status.get("price_summary", {}).get("exists"):
+        try:
+            ps = await fetcher.fetch_price_summary(symbol)
+            output_manager.save_json(ps, date_str, f"price_summary__{symbol}.json", force=True)
+            output_manager.compile_price_summary(date_str, symbol, force=True)
+            logger.info(f"[single_stock] price summary -> saved + compiled")
+        except Exception as e:
+            logger.warning(f"[single_stock] price summary failed: {e}")
+
+    # --- Price performance ---
+    if force or not status.get("price_perf", {}).get("exists"):
+        try:
+            pp = await fetcher.fetch_price_performance(symbol)
+            output_manager.save_json(pp, date_str, f"price_performance__{symbol}.json", force=True)
+            output_manager.compile_price_performance(date_str, symbol, force=True)
+            logger.info(f"[single_stock] price performance -> saved + compiled")
+        except Exception as e:
+            logger.warning(f"[single_stock] price performance failed: {e}")
+
+    # --- Stock financials ---
+    if force or not status.get("stock_financials", {}).get("exists"):
+        try:
+            sf = await fetcher.fetch_stock_financials(symbol)
+            output_manager.save_json(sf, date_str, f"stock_financials__{symbol}.json", force=True)
+            output_manager.compile_stock_financials(date_str, symbol, force=True)
+            logger.info(f"[single_stock] stock financials -> saved + compiled")
+        except Exception as e:
+            logger.warning(f"[single_stock] stock financials failed: {e}")
+
+    # --- Financials menu ---
+    if force or not status.get("fin_menu", {}).get("exists"):
+        try:
+            fm = await fetcher.fetch_financials_menu(symbol)
+            output_manager.save_json(fm, date_str, f"financials_menu__{symbol}.json", force=True)
+            logger.info(f"[single_stock] financials menu -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] financials menu failed: {e}")
+
+    logger.success(f"[single_stock] Fetch complete for {symbol}")
+
+
+async def fetch_global_context(page, date_str: str, force: bool = False) -> None:
+    """
+    Fetch global market data needed for single stock analysis.
+    Only fetches what's actually used: NEPSE, home summary, gainer/loser, promoter lock.
+    Skips top accumulation/distribution (only tracks top 10 turnover stocks).
+    """
+    import asyncio
+    import fetcher
+
+    def _needs(fname: str) -> bool:
+        path = output_manager._date_dir(date_str) / fname
+        if force or not path.exists():
+            return True
+        return False
+
+    # --- NEPSE index ---
+    if _needs("nepse_index__NEPSE.json"):
+        try:
+            data = await fetcher.fetch_nepse_index()
+            output_manager.save_json(data, date_str, "nepse_index__NEPSE.json", force=True)
+            output_manager.compile_nepse_index(date_str, force=True)
+            logger.info(f"[single_stock] NEPSE index -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] NEPSE index failed: {e}")
+
+    # --- Home summary ---
+    if _needs("home_summary.json"):
+        try:
+            data = await fetcher.fetch_home_summary()
+            output_manager.save_json(data, date_str, "home_summary.json", force=True)
+            output_manager.compile_home_summary(date_str, force=True)
+            logger.info(f"[single_stock] home summary -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] home summary failed: {e}")
+
+    # --- Gainer/loser ---
+    for lt in ("gainer", "looser"):
+        fname = f"looser_gainer__{lt}.json"
+        if _needs(fname):
+            try:
+                data = await fetcher.fetch_looser_gainer(lt)
+                output_manager.save_json(data, date_str, fname, force=True)
+                if lt == "gainer":
+                    output_manager.compile_gainer_loser(date_str, force=True)
+                logger.info(f"[single_stock] {lt} -> saved")
+            except Exception as e:
+                logger.warning(f"[single_stock] {lt} failed: {e}")
+
+    # --- Promoter lock ---
+    if _needs("promoter_lock.json"):
+        try:
+            data = await fetcher.fetch_promoter_lock()
+            output_manager.save_json(data, date_str, "promoter_lock.json", force=True)
+            output_manager.compile_promoter_lock(date_str, force=True)
+            logger.info(f"[single_stock] promoter lock -> saved")
+        except Exception as e:
+            logger.warning(f"[single_stock] promoter lock failed: {e}")
+
+    logger.success(f"[single_stock] Global context fetch complete")
+

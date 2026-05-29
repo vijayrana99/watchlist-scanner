@@ -353,6 +353,19 @@ function bhSwitch(btn, idx) {{
 
 def _build_price_performance_bars(pp: dict) -> str:
     """Build price performance bar chart HTML."""
+    # Handle compact format: {meta: {schema: [...]}, data: [...]}
+    if pp.get("meta") and pp.get("data"):
+        schema = pp["meta"].get("schema", [])
+        data = pp["data"]
+        pp_flat = {}
+        for i, k in enumerate(schema):
+            if i < len(data):
+                pp_flat[k] = data[i]
+        pp = pp_flat
+    elif isinstance(pp, list):
+        # Legacy fallback
+        pp = {k: v for k, v in pp} if pp else {}
+
     periods = [
         ("Today", pp.get("today_return")),
         ("1W", pp.get("one_week_return")),

@@ -18,7 +18,7 @@ import config
 import logger
 
 
-async def call_ai(system_prompt: str, user_message: str, date_str: str = None) -> dict:
+async def call_ai(system_prompt: str, user_message: str, date_str: str = None, model: str = None) -> dict:
     """
     Sends the prompt to OpenRouter and returns the parsed watchlist JSON.
 
@@ -26,6 +26,7 @@ async def call_ai(system_prompt: str, user_message: str, date_str: str = None) -
         system_prompt: System role instructions (from prompt_builder.py)
         user_message:  JSON data payload string (from prompt_builder.py)
         date_str:      Analysis date (YYYY-MM-DD) — used for prompt snapshot filename
+        model:         OpenRouter model ID. Defaults to config.OPENROUTER_MODEL.
 
     Returns:
         Parsed dict matching the watchlist schema.
@@ -38,20 +39,21 @@ async def call_ai(system_prompt: str, user_message: str, date_str: str = None) -
         base_url=config.OPENROUTER_BASE_URL,
     )
     max_retries = 2
+    model_id = model or config.OPENROUTER_MODEL
 
     # Save prompt snapshot for inspection on first attempt
-    _save_prompt_snapshot(system_prompt, user_message, date_str)
+    _save_prompt_snapshot(system_prompt, user_message, date_str, model_id)
 
     for attempt in range(1, max_retries + 1):
         try:
             logger.info(
-                f"OpenRouter [{config.OPENROUTER_MODEL}] attempt {attempt}/{max_retries} "
+                f"OpenRouter [{model_id}] attempt {attempt}/{max_retries} "
                 f"— prompt: ~{len(system_prompt)+len(user_message)} chars"
             )
 
             response = await asyncio.wait_for(
                 client.chat.completions.create(
-                    model=config.OPENROUTER_MODEL,
+                    model=model_id,
                     temperature=0.2,
                     timeout=120,
                     messages=[
@@ -166,7 +168,7 @@ def _parse_json_response(raw: str) -> dict:
     return parsed
 
 
-def _save_prompt_snapshot(system_prompt: str, user_message: str, date_str: str = None) -> None:
+def _save_prompt_snapshot(system_prompt: str, user_message: str, date_str: str = None, model: str = None) -> None:
     """Saves the full AI prompt (system + user message) to output/prompts/ for inspection."""
     try:
         ts = datetime.now().strftime("%H%M%S")
@@ -177,7 +179,7 @@ def _save_prompt_snapshot(system_prompt: str, user_message: str, date_str: str =
         snapshot = {
             "analysis_date": label,
             "saved_at": datetime.now().isoformat(),
-            "model": config.OPENROUTER_MODEL,
+            "model": model or config.OPENROUTER_MODEL,
             "temperature": 0.2,
             "max_tokens": config.OPENROUTER_MAX_TOKENS,
             "system_prompt_chars": len(system_prompt),

@@ -530,33 +530,62 @@ async def main():
         logger.info(f"Date: {date_str}")
         logger.info("=" * 60)
 
-        # Compile single stock payload from cache
+        # Step 1: Check cache
+        logger.info("[1/5] Checking cache...")
+        status = single_stock_compiler.check_stock_data(date_str, symbol)
+        available = sum(1 for v in status.values() if v["exists"])
+        total = len(status)
+
+        # Step 2: Fetch missing data if needed
+        per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
+                          "bh_month", "bh_3m", "bh_changes", "price_summary",
+                          "price_perf", "stock_financials", "fin_menu"}
+        per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
+        missing_count = total - available
+
+        if per_stock_missing or args.force:
+            logger.info(f"[2/5] Per-stock data missing or --force. Launching browser...")
+            playwright, browser, page = await _create_authenticated_request_context()
+            fetcher.set_browser_page(page)
+
+            await single_stock_compiler.fetch_for_stock(page, date_str, symbol, force=args.force)
+            await single_stock_compiler.fetch_global_context(page, date_str, force=args.force)
+
+            await fetcher.close_request_context()
+            await browser.close()
+            await playwright.stop()
+            logger.success("[2/5] Fetch complete. Browser closed.")
+        else:
+            logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
+
+        # Step 3: Compile payload
+        logger.info("[3/5] Compiling payload...")
         compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
-
-        # Report data availability
         data_summary = compiled["meta"]["data_summary"]
-        logger.info(f"Data: {data_summary['available']}/{data_summary['total_data_types']} types available")
-        if data_summary["missing_list"]:
-            logger.warning(f"Missing: {', '.join(data_summary['missing_list'][:8])}")
-            if len(data_summary["missing_list"]) > 8:
-                logger.warning(f"... and {len(data_summary['missing_list']) - 8} more")
 
-        # Send to AI
+        if data_summary["missing_list"]:
+            logger.warning(f"  Missing: {', '.join(data_summary['missing_list'][:8])}")
+            if len(data_summary["missing_list"]) > 8:
+                logger.warning(f"  ... and {len(data_summary['missing_list']) - 8} more")
+
+        # Step 4: Send to AI with single stock model
+        logger.info("[4/5] Calling AI...")
         pk = compiled["market_data"]
         user_message = json.dumps(pk, ensure_ascii=False, default=str)
-        logger.info(f"[ai] Sending {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
+        model = config.SINGLE_STOCK_MODEL
+        logger.info(f"  Model: {model} | {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
 
         try:
-            ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str)
+            ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
         except Exception as e:
-            logger.error(f"AI call failed: {e}")
+            logger.error(f"  AI call failed: {e}")
             ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
 
-        # Save reports
+        # Step 5: Save reports
+        logger.info("[5/5] Saving reports...")
         json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
         html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
 
-        # Print summary
         verdict = ai_response.get("verdict", "N/A")
         confidence = ai_response.get("confidence", "N/A")
         executive = ai_response.get("executive_summary", "")
@@ -568,6 +597,10 @@ async def main():
         logger.info(f"HTML: {html_path}")
         logger.success("Single stock analysis complete.")
         sys.exit(0)
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # FETCH PHASE
+    # ══════════════════════════════════════════════════════════════════════════
 
     # ══════════════════════════════════════════════════════════════════════════
     # FETCH PHASE
