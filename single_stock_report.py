@@ -251,6 +251,9 @@ tr:nth-child(even) td{{background:#f8fafc}}
   </div>
   <h3>Price Performance</h3>
   {pp_html}
+
+  {_build_price_comparison(pp, symbol)}
+
   {f'<p style="color:#475569;font-size:0.9em;margin-top:10px;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0">{html_escape(price_analysis.get("analysis",""))}</p>' if price_analysis.get("analysis") else ''}
 </div>
 
@@ -393,6 +396,36 @@ def _build_price_performance_bars(pp: dict) -> str:
         return '<p style="color:#94a3b8">No price performance data available.</p>'
 
     return "<div>" + "".join(bars) + "</div>"
+
+
+def _build_price_comparison(pp: dict, symbol: str) -> str:
+    """Build comparison table: stock vs sector vs NEPSE returns."""
+    comparison = pp.get("comparison", []) if isinstance(pp, dict) else []
+    if not comparison:
+        return ""
+    periods = ["one_month_return", "three_month_return", "six_month_return",
+               "one_year_return", "two_year_return", "five_year_return"]
+    labels = {"one_month_return": "1M", "three_month_return": "3M",
+              "six_month_return": "6M", "one_year_return": "1Y",
+              "two_year_return": "2Y", "five_year_return": "5Y"}
+
+    rows_html = ""
+    for row in comparison:
+        cells = f'<td style="font-weight:500">{html_escape(row.get("label", ""))}</td>'
+        for p in periods:
+            v = row.get(p)
+            if v is None:
+                cells += '<td style="text-align:right;color:#94a3b8">—</td>'
+            else:
+                color = "#16a34a" if v >= 0 else "#dc2626"
+                cells += f'<td style="text-align:right;color:{color};font-weight:500">{v:+.2f}%</td>'
+        rows_html += f"<tr>{cells}</tr>"
+
+    th = '<th style="text-align:left">Type</th>' + "".join(f'<th style="text-align:right">{labels[p]}</th>' for p in periods)
+    return f'''<div style="margin-top:12px">
+<h4 style="font-size:0.9em;font-weight:600;color:#334155;margin-bottom:8px">Returns Comparison</h4>
+<div class="table-wrap"><table><thead><tr>{th}</tr></thead><tbody>{rows_html}</tbody></table></div>
+</div>'''
 
 
 def _build_risk_factors(risks: list) -> str:

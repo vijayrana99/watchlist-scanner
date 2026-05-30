@@ -263,19 +263,39 @@ def _load_price_summary(date_str: str, symbol: str) -> list:
 
 
 def _load_price_performance(date_str: str, symbol: str) -> dict:
-    """Load price performance returns."""
+    """Load price performance returns with comparison data."""
     compact = _load_raw(date_str, f"price_performance_{symbol}_compact.json")
+    result = {}
     if compact and isinstance(compact, dict):
-        schema = compact.get("schema", [])
+        schema = compact.get("meta", {}).get("schema", compact.get("schema", []))
         data = compact.get("data", [])
         if schema and data:
-            return {schema[i]: data[i] for i in range(min(len(schema), len(data)))}
-        return compact
+            result = {schema[i]: data[i] for i in range(min(len(schema), len(data)))}
+        else:
+            result = compact if isinstance(compact, dict) else {}
 
+    # Load raw file for comparison (NEPSE, sector)
     raw = _load_raw(date_str, f"price_performance__{symbol}.json")
-    if raw and isinstance(raw, dict):
-        return raw
-    return {}
+    comparison = []
+    if isinstance(raw, dict) and "monthly_trend" in raw:
+        periods = ["one_month_return", "three_month_return", "six_month_return",
+                   "one_year_return", "two_year_return", "five_year_return"]
+        for entry in raw["monthly_trend"]:
+            if isinstance(entry, dict):
+                sym = entry.get("symbol", "")
+                if sym == symbol:
+                    # Already have this data - skip
+                    continue
+                label = f"{sym} Returns"
+                row = {"type": "comparison", "label": label}
+                for p in periods:
+                    v = entry.get(p)
+                    row[p] = round(v, 2) if v is not None else None
+                comparison.append(row)
+    if comparison:
+        result["comparison"] = comparison
+
+    return result
 
 
 def _load_stock_financials(date_str: str, symbol: str) -> dict:
@@ -350,6 +370,38 @@ def _check_gainer_loser(gl_compact: dict, symbol: str) -> dict:
     is_gainer = any(isinstance(r, list) and r[0] == symbol for r in gainers)
     is_loser = any(isinstance(r, list) and r[0] == symbol for r in losers)
     return {"is_top_gainer": is_gainer, "is_top_loser": is_loser}
+
+
+_SECTOR_ALIASES = {
+    "life insurance": "LIFEINSU",
+    "non life insurance": "NONLIFEINSU",
+    "non-life insurance": "NONLIFEINSU",
+    "microfinance": "MICROFINANCE",
+    "hydropower": "HYDROPOWER",
+    "hydro power": "HYDROPOWER",
+    "commercial banks": "BANKING",
+    "commercial bank": "BANKING",
+    "development bank": "DEVBANK",
+    "development banks": "DEVBANK",
+    "finance": "FINANCE",
+    "hotels": "HOTELS",
+    "investment": "INVESTMENT",
+    "manufacturing": "MANUFACTURE",
+    "manufacture": "MANUFACTURE",
+    "others": "OTHERS",
+    "trading": "OTHERS",
+}
+
+
+def _normalize_sector(name: str) -> str:
+    """Convert display sector name to API key (e.g. 'Life Insurance' -> 'LIFEINSU')."""
+    if not name:
+        return ""
+    cleaned = name.strip().lower()
+    if cleaned in _SECTOR_ALIASES:
+        return _SECTOR_ALIASES[cleaned]
+    # Fallback: uppercase, strip spaces
+    return cleaned.upper().replace(" ", "").replace("-", "")
 
 
 def _extract_symbol_snapshot(hs_compact: dict, symbol: str) -> dict:
@@ -465,6 +517,9 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
         "data": price_summary_raw,
     } if price_summary_raw else []
     price_performance = _load_price_performance(date_str, symbol)
+
+    # Comparison from raw file already included in price_performance
+    # No need to compute NEPSE separately - API provides it
 
     # Load financial statements
     stock_financials = _load_stock_financials(date_str, symbol)
@@ -679,7 +734,13 @@ async def fetch_for_stock(page, date_str: str, symbol: str, force: bool = False)
     if force or not status.get("price_perf", {}).get("exists"):
         try:
             await fetcher.human_delay(2.0, 4.0)
-            pp = await fetcher.fetch_price_performance(symbol)
+            # Load sector from cached fundamentals for sector comparison data
+            fund_data = _load_raw(date_str, f"stock_fundamentals__{symbol}.json") or {}
+            inertia_data = _load_raw(date_str, f"tearsheet_inertia__{symbol}.json") or {}
+            sector_raw = fund_data.get("sector") or inertia_data.get("sector", "")
+            # Normalize sector name: "Life Insurance" -> "LIFEINSU"
+            sector = _normalize_sector(sector_raw)
+            pp = await fetcher.fetch_price_performance(symbol, sector)
             output_manager.save_json(pp, date_str, f"price_performance__{symbol}.json", force=True)
             output_manager.compile_price_performance(date_str, symbol, force=True)
             logger.info(f"[single_stock] price performance -> saved + compiled")
