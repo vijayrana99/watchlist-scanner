@@ -53,6 +53,7 @@ ENDPOINT_UPCOMING_EVENTS = None
 ENDPOINT_SECTOR_GROWTH = "/sastoshare/tearsheet/filter/growth"
 ENDPOINT_TEARSHEET = "/sastoshare/tearsheet"
 ENDPOINT_DIVIDEND = "/sastoshare/tearsheet/filter/dividend"
+ENDPOINT_TRADER_VOLUME_SENTIMENT = "/sastoshare/ajax/buy-sell-depth"
 
 KNOWN_SECTORS = [
     "BANKING", "DEVBANK", "HYDROPOWER", "MANUFACTURE", "FINANCE",

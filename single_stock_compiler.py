@@ -111,12 +111,14 @@ def _load_fundamentals(date_str: str, symbol: str) -> dict:
     idata = _load_raw(date_str, f"tearsheet_inertia__{symbol}.json") or {}
 
     fin = {}
+    # Statistical performance (from /ajax/signals)
     for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
               "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
-              "all_time_high", "all_time_low"):
+              "all_time_high", "all_time_low", "last_traded_price"):
         v = fd.get(k)
         if v is not None:
             fin[k] = v
+    # Fundamentals (from tearsheet inertia)
     for k in ("eps", "pe", "book_value", "roe", "market_cap"):
         v = idata.get(k) or fd.get(k)
         if v is not None:
@@ -124,6 +126,15 @@ def _load_fundamentals(date_str: str, symbol: str) -> dict:
     for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year",
               "sector", "listed_date", "promoter_holding", "public_holding", "ltp"):
         v = idata.get(k)
+        if v is not None:
+            fin[k] = v
+
+    # Fundamental/technical signal indicators (from /ajax/signals)
+    for k in ("pbv", "dividend_yield", "payout_ratio", "qoq_earnings_growth",
+              "yoy_earnings_growth", "distance_from_graham_number", "debt_to_equity",
+              "rsi_14", "mfi_14", "price_relative_strength", "percent_b",
+              "stochastic_14", "macd"):
+        v = fd.get(k)
         if v is not None:
             fin[k] = v
 
@@ -225,24 +236,16 @@ def _aggregate_floor_sheet(floor_sheet: list, ltp) -> list:
 
 
 def _load_broker_holding_changes(date_str: str, symbol: str) -> dict:
-    """Load broker holding changes from compact or raw."""
-    compact = _load_raw(date_str, f"broker_holding_changes_{symbol}_compact.json")
-    if compact and isinstance(compact, dict):
-        return compact
-
+    """Load broker holding changes from raw file with full broker data."""
     raw = _load_raw(date_str, f"broker_holding_changes__{symbol}.json")
     if raw and isinstance(raw, dict):
         sym_data = raw.get(symbol, raw)
         if isinstance(sym_data, dict):
-            result = {}
-            for period in ("one_day", "one_week", "one_month", "six_month"):
+            result = {"schema": ["broker", "net_shares"]}
+            for period in ("one_day", "one_week", "one_month", "six_month",
+                           "one_day_asc", "one_week_asc", "one_month_asc", "six_month_asc"):
                 if period in sym_data:
-                    asc_key = f"{period}_asc"
-                    buys = [[e.get("broker"), e.get("value")] for e in sym_data[period][:10]
-                            if isinstance(e, dict)]
-                    sells = [[e.get("broker"), e.get("value")] for e in sym_data.get(asc_key, [])[:10]
-                             if isinstance(e, dict)]
-                    result[period] = {"buy": buys, "sell": sells}
+                    result[period] = sym_data[period]
             return result
     return {}
 
@@ -317,13 +320,25 @@ def _load_dividend(date_str: str, symbol: str) -> list:
     if raw and isinstance(raw, dict):
         divs = raw.get("dividend", [])
         if isinstance(divs, list):
-            # Clean status HTML tags
+            import re as _re
             for d in divs:
                 if isinstance(d, dict) and "status" in d:
-                    import re as _re
                     d["status"] = _re.sub(r"<[^>]+>", "", d.get("status", ""))
             return divs
     return []
+
+
+def _load_trader_volume_sentiment(date_str: str, symbol: str) -> dict:
+    """Load trader volume sentiment data for a single symbol across all periods."""
+    result = {}
+    for tl in ("1D", "1W", "1M", "3M"):
+        raw = _load_raw(date_str, f"trader_volume_sentiment_{tl}.json")
+        if raw and isinstance(raw, dict) and "data" in raw:
+            for row in raw["data"]:
+                if isinstance(row, list) and len(row) >= 2 and row[0] == symbol:
+                    result[tl] = {raw["schema"][i]: row[i] for i in range(len(row))}
+                    break
+    return result
 
 
 def _check_gainer_loser(gl_compact: dict, symbol: str) -> dict:
@@ -493,6 +508,9 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
     promoter_lock_data = pl_compact.get("promoter_unlock", []) if isinstance(pl_compact, dict) else []
     symbol_promoter = [r for r in promoter_lock_data if isinstance(r, list) and len(r) > 0 and r[0] == symbol]
 
+    # Load trader volume sentiment for this symbol
+    trader_volume = _load_trader_volume_sentiment(date_str, symbol)
+
     # Build payload (only fields that are actually populated for single stock)
     market_data = {
         "symbol": symbol,
@@ -511,6 +529,7 @@ def compile_single_stock(date_str: str, symbol: str) -> dict:
         "is_top_loser": gl_status.get("is_top_loser", False),
         "promoter_lock": symbol_promoter,
         "dividend_history": dividend_history,
+        "trader_volume_sentiment": trader_volume,
     }
 
     # Compute data freshness
@@ -761,6 +780,77 @@ async def fetch_global_context(page, date_str: str, force: bool = False) -> None
             logger.info(f"[single_stock] promoter lock -> saved")
         except Exception as e:
             logger.warning(f"[single_stock] promoter lock failed: {e}")
+
+    # --- Trader volume sentiment ---
+    for tl in ("1D", "1W", "1M", "3M"):
+        fname = f"trader_volume_sentiment_{tl}.json"
+        if _needs(fname):
+            try:
+                raw = await fetcher.fetch_trader_volume_sentiment(tl)
+                if isinstance(raw, dict) and "data" in raw:
+                    rows = []
+                    for item in raw["data"]:
+                        try:
+                            bulk_t = float(item.get("bulk_trans", 0))
+                            match_v = float(item.get("match_val", 0))
+                            mkt_b = float(item.get("buy_mkt", 0))
+                            mkt_s = float(item.get("sell_mkt", 0))
+                            buy_v = float(item.get("buy_val", 0))
+                            sell_v = float(item.get("sell_val", 0))
+                            traded_v = float(item.get("traded_val", 0))
+                            total_t = float(item.get("total_trans", 0))
+                        except (ValueError, TypeError):
+                            continue
+                        if traded_v == 0:
+                            continue
+                        btp = round(bulk_t / traded_v * 100, 1)
+                        map = round(match_v / traded_v * 100, 1)
+                        mbp = round(mkt_b / traded_v * 100, 1)
+                        msp = round(mkt_s / traded_v * 100, 1)
+                        bap = round(buy_v / traded_v * 100, 1)
+                        sap = round(sell_v / traded_v * 100, 1)
+                        rows.append([
+                            item.get("symbol", ""),
+                            bulk_t, btp,
+                            match_v, map,
+                            mkt_b, mbp,
+                            mkt_s, msp,
+                            round(mkt_b / mkt_s, 2) if mkt_s else None,
+                            buy_v, bap,
+                            sell_v, sap,
+                            round(buy_v / sell_v, 2) if sell_v else None,
+                            traded_v,
+                            int(total_t),
+                            None,  # bull_percentage - formula TBD
+                            None,  # bear_percentage - formula TBD
+                        ])
+                    compact = {
+                        "schema": [
+                            "symbol",
+                            "bulk_transactions", "bulk_transactions_percent",
+                            "match_amount", "match_amount_percent",
+                            "mkt_buy", "mkt_buy_percent",
+                            "mkt_sell", "mkt_sell_percent",
+                            "mkt_ratio",
+                            "buy_amount", "buy_amount_percent",
+                            "sell_amount", "sell_amount_percent",
+                            "amount_ratio",
+                            "traded_amount",
+                            "total_transactions",
+                            "bull_percentage",
+                            "bear_percentage",
+                        ],
+                        "data": rows,
+                        "period": tl,
+                        "_note": "All amounts in NPR. bull_percentage and bear_percentage TBD - formula pending",
+                    }
+                    output_manager.save_json(compact, date_str, fname, force=True)
+                    logger.info(f"[single_stock] trader volume sentiment {tl} -> {len(rows)} symbols")
+                else:
+                    logger.warning(f"[single_stock] trader volume sentiment {tl}: no data in response")
+            except Exception as e:
+                logger.warning(f"[single_stock] trader volume sentiment {tl} failed: {e}")
+            await fetcher.human_delay(2.0, 4.0)
 
     logger.success(f"[single_stock] Global context fetch complete")
 

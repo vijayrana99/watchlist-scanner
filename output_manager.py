@@ -442,6 +442,32 @@ def compile_home_summary(date_str: str, force: bool = False) -> Path | None:
     return out_path
 
 
+def compile_trader_volume_sentiment(date_str: str, force: bool = False) -> Path | None:
+    """
+    Reads trader_volume_sentiment_{1D,1W,1M,3M}.json files and writes
+    trader_volume_sentiment_compact.json with all periods merged.
+    """
+    periods = ["1D", "1W", "1M", "3M"]
+    merged = {}
+    schema = None
+    for tl in periods:
+        raw = load_json(date_str, f"trader_volume_sentiment_{tl}.json")
+        if isinstance(raw, dict) and "data" in raw:
+            if schema is None:
+                schema = raw.get("schema", [])
+            merged[tl] = raw["data"]
+    if not merged:
+        logger.warning("[output_manager] No trader volume sentiment data to compile.")
+        return None
+    compact = {"schema": schema or [], "periods": merged}
+    out_path = _date_dir(date_str) / "trader_volume_sentiment_compact.json"
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(compact, f, ensure_ascii=False, separators=(",", ":"))
+    total = sum(len(v) for v in merged.values())
+    logger.info(f"[output_manager] trader_volume_sentiment_compact.json: {total} total rows across {len(merged)} periods")
+    return out_path
+
+
 def compile_dividend_history(date_str: str, force: bool = False) -> Path | None:
     """Reads dividend_history.json and writes dividend_history_compact.json."""
     raw = load_json(date_str, "dividend_history.json")

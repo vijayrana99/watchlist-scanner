@@ -72,6 +72,13 @@ def _build_financials(date_str: str) -> tuple[dict, dict, dict]:
             v = idata.get(k)
             if v is not None:
                 fin[k] = v
+        for k in ("pbv", "dividend_yield", "payout_ratio", "qoq_earnings_growth",
+                  "yoy_earnings_growth", "distance_from_graham_number", "debt_to_equity",
+                  "rsi_14", "mfi_14", "price_relative_strength", "percent_b",
+                  "stochastic_14", "macd"):
+            v = fd.get(k)
+            if v is not None:
+                fin[k] = v
         if fin:
             financials_by_symbol[sym] = fin
         sector = fd.get("sector") or idata.get("sector")
@@ -311,6 +318,7 @@ def compile(date_str: str) -> dict:
         "broker_holdings":   _load_compact(date_str, "broker_holdings"),
         "broker_holding_changes": _load_compact(date_str, "broker_holding_changes"),
         "price_summary":     _load_compact(date_str, "price_summary"),
+        "trader_volume_sentiment": _load_compact(date_str, "trader_volume_sentiment"),
     }
     loaded = sum(1 for v in compacts.values() if v is not None)
 
@@ -362,6 +370,16 @@ def compile(date_str: str) -> dict:
                 for sym, w52 in sorted(week_52_high_low.items())]
     week_52_high_low = {"schema": w52_schema, "data": w52_data}
 
+    # Trader volume sentiment — filter to top turnover stocks only
+    tvs_raw = compacts.get("trader_volume_sentiment")
+    tvs_schema = []
+    tvs_periods = {}
+    if isinstance(tvs_raw, dict):
+        tvs_schema = tvs_raw.get("schema", [])
+        for tl, rows in tvs_raw.get("periods", {}).items():
+            if isinstance(rows, list):
+                tvs_periods[tl] = [r for r in rows if isinstance(r, list) and len(r) > 0 and r[0] in top_turnover_symbols]
+
     # Financial statements — compiled but excluded from payload (separate use case)
     # (fetch, compact, and consolidation remain active)
 
@@ -379,10 +397,11 @@ def compile(date_str: str) -> dict:
         "sector_by_symbol":         sector_by_symbol,
         "financials_by_symbol":     financials_by_symbol,
         "week_52_high_low":            week_52_high_low,
+        "trader_volume_sentiment": {"schema": tvs_schema, "periods": tvs_periods} if tvs_periods else {},
     }
 
     logger.info(
-        f"[compiler] compiled.json: {loaded}/10 compacts loaded, "
+        f"[compiler] compiled.json: {loaded}/11 compacts loaded, "
         f"{len(financials_by_symbol)} symbols with financials"
     )
 

@@ -640,6 +640,26 @@ async def fetch_dividend(symbol: str) -> dict:
     return {}
 
 
+_TRADER_VOLUME_PERIODS = ["1D", "1W", "1M", "3M"]
+
+
+async def fetch_trader_volume_sentiment(time_line: str = "1D") -> dict:
+    """
+    Fetches trader volume sentiment data for a given time period.
+    time_line: "1D", "1W", "1M", or "3M"
+    """
+    logger.debug(f"Fetching trader volume sentiment for {time_line}...")
+    params = {
+        "fsk": config.FSK,
+        "metric": "amount",
+        "time_line": time_line,
+    }
+    data = await _get(config.ENDPOINT_TRADER_VOLUME_SENTIMENT, params)
+    if isinstance(data, dict):
+        return data
+    return {}
+
+
 async def fetch_promoter_lock() -> list[dict]:
     """
     Fetches promoter lock-in period information for all stocks.
@@ -767,8 +787,49 @@ def _parse_fundamentals_html(html: str) -> dict:
                 result["sector"] = val
                 break
 
+    # Parse additional tables (Fundamental Signal, Technical Signal)
+    tables = soup.find_all("table")
+    for ti, tbl in enumerate(tables):
+        if ti == 0:
+            continue
+        rows = tbl.find_all("tr")
+        for row in rows:
+            cells = row.find_all("td")
+            if len(cells) < 2:
+                continue
+            label = cells[0].get_text(strip=True)
+            raw_val = cells[1].get_text(strip=True) if len(cells) > 1 else ""
+            if not label or not raw_val or raw_val in ("-", ".", "N/A"):
+                continue
+            key = _indicator_to_key(label)
+            if key:
+                num = _num(raw_val)
+                result[key] = num if num is not None else raw_val
+
     logger.debug(f"Parsed fundamentals ({len(result)} fields): {result}")
     return result
+
+
+_INDICATOR_MAP = {
+    "pbv": "pbv",
+    "dividend yield": "dividend_yield",
+    "payout ratio": "payout_ratio",
+    "qoq earnings growth": "qoq_earnings_growth",
+    "yoy earnings growth": "yoy_earnings_growth",
+    "distance from graham number": "distance_from_graham_number",
+    "debt to equity": "debt_to_equity",
+    "rsi 14": "rsi_14",
+    "mfi 14": "mfi_14",
+    "price relative strength": "price_relative_strength",
+    "%b": "percent_b",
+    "stochastic 14": "stochastic_14",
+    "macd": "macd",
+}
+
+def _indicator_to_key(label: str) -> str | None:
+    """Map indicator display name to clean field key."""
+    cleaned = label.strip().lower().replace("®", "").replace("™", "").strip()
+    return _INDICATOR_MAP.get(cleaned)
 
 
 async def fetch_tearsheet_inertia(symbol: str) -> dict:

@@ -230,7 +230,7 @@ tr:nth-child(even) td{{background:#f8fafc}}
   <table>
     <thead><tr><th>Broker</th><th style="text-align:right">Hold Qty</th><th style="text-align:right">Gain (Month)</th><th style="text-align:right">Gain (1Y)</th></tr></thead>
     <tbody>
-    {"".join(f'<tr><td>Broker {h["broker_id"]}</td><td style="text-align:right;font-weight:500">{h["hold_qty"]:,}</td><td style="text-align:right;color:{"#16a34a" if h["gain_month"]>=0 else "#dc2626"};font-weight:500">{h["gain_month"]:+.2f}%</td><td style="text-align:right;color:{"#16a34a" if h["gain_1y"]>=0 else "#dc2626"};font-weight:500">{h["gain_1y"]:+.2f}%</td></tr>' for h in fs.get('top_holders',[]))}
+    {"".join(f'<tr><td>Broker {h["broker_id"]}</td><td style="text-align:right;font-weight:500">{h.get("hold_quantity", h.get("hold_qty", 0)):,}</td><td style="text-align:right;color:{"#16a34a" if h["gain_month"]>=0 else "#dc2626"};font-weight:500">{h["gain_month"]:+.2f}%</td><td style="text-align:right;color:{"#16a34a" if h["gain_1y"]>=0 else "#dc2626"};font-weight:500">{h["gain_1y"]:+.2f}%</td></tr>' for h in fs.get('top_holders',[]))}
     </tbody>
   </table>
   </div>

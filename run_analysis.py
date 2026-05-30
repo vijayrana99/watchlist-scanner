@@ -9,6 +9,7 @@ Usage:
     python run_analysis.py --steps ai                          # re-run AI only
     python run_analysis.py --steps ai --date 2026-05-07        # AI on past data
     python run_analysis.py --force                             # ignore cached files
+    python run_analysis.py --stock NICA --compile-only         # single stock, no AI
 
 Step names (use with --steps):
   Global   : top-accumulation  broker-picks  looser-gainer  nepse-index
@@ -123,6 +124,10 @@ def parse_args():
     parser.add_argument(
         "--stock", default=None, metavar="SYMBOL",
         help="Analyze a single stock in depth (e.g., --stock AKJCL).",
+    )
+    parser.add_argument(
+        "--compile-only", action="store_true", default=False,
+        help="With --stock: compile payload only, skip AI call and report.",
     )
     return parser.parse_args()
 
@@ -530,11 +535,51 @@ async def main():
         logger.info(f"Date: {date_str}")
         logger.info("=" * 60)
 
+        from pathlib import Path as _Path
+        single_dir = config.OUTPUT_DIR / "single-stock"
+        single_dir.mkdir(parents=True, exist_ok=True)
+        compiled_path = f"{symbol}_{date_str}_compiled.json"
+        cached_compiled_path = single_dir / compiled_path
+
+        # From-compiled: skip fetch + compile, load cached payload, send to AI
+        if args.from_compiled:
+            logger.info("[1/3] Loading cached compiled payload...")
+            if cached_compiled_path.exists():
+                with open(cached_compiled_path) as f:
+                    compiled = json.load(f)
+            else:
+                logger.error(f"compiled payload not found: {cached_compiled_path}")
+                logger.error("Run without --from-compiled first to generate it.")
+                sys.exit(1)
+            logger.info("[2/3] Calling AI...")
+            pk = compiled["market_data"]
+            user_message = json.dumps(pk, ensure_ascii=False, default=str)
+            model = config.SINGLE_STOCK_MODEL
+            try:
+                ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
+            except Exception as e:
+                logger.error(f"  AI call failed: {e}")
+                ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
+            logger.info("[3/3] Saving reports...")
+            single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+            single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
+            logger.success(f"Verdict: {ai_response.get('verdict', 'N/A')} ({ai_response.get('confidence', 'N/A')})")
+            sys.exit(0)
+
         # Step 1: Check cache
         logger.info("[1/5] Checking cache...")
         status = single_stock_compiler.check_stock_data(date_str, symbol)
         available = sum(1 for v in status.values() if v["exists"])
         total = len(status)
+
+        # Compile-only: skip fetch and AI, just compile from cache
+        if args.compile_only:
+            logger.info(f"[2/5] Compile-only mode (skip fetch, no AI)...")
+            compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+            with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+            logger.success(f"Compile-only. Payload saved -> {cached_compiled_path}")
+            sys.exit(0)
 
         # Step 2: Fetch missing data if needed
         per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
@@ -559,11 +604,6 @@ async def main():
             logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
 
         # Step 3: Compile payload (or load cached)
-        compiled_path = f"{symbol}_{date_str}_compiled.json"
-        from pathlib import Path as _Path
-        single_dir = config.OUTPUT_DIR / "single-stock"
-        single_dir.mkdir(parents=True, exist_ok=True)
-        cached_compiled_path = single_dir / compiled_path
 
         cached_compiled = None
         if not args.force and cached_compiled_path.exists():
@@ -649,6 +689,21 @@ async def main():
             if "top-accumulation" in steps_to_run:
                 output_manager.compile_top_accumulation(date_str, force=args.force)
             logger.success(f"Tier-1 complete: {len(tier1)} results.")
+
+        # --- Trader volume sentiment (always fetched, not a step) ---
+        for tl in ("1D", "1W", "1M", "3M"):
+            fname = f"trader_volume_sentiment_{tl}.json"
+            if args.force or not (output_manager._date_dir(date_str) / fname).exists():
+                try:
+                    data = await fetcher.fetch_trader_volume_sentiment(tl)
+                    if isinstance(data, dict) and "data" in data:
+                        output_manager.save_json(data, date_str, fname, force=True)
+                        logger.info(f"Trader volume sentiment {tl} -> saved")
+                except Exception as e:
+                    logger.warning(f"Trader volume sentiment {tl} failed: {e}")
+                await fetcher.human_delay(1.6, 3.0)
+        output_manager.compile_trader_volume_sentiment(date_str, force=True)
+        logger.info(f"Trader volume sentiment compact saved.")
 
         # --- Sector growth fetch ---
         if "sector-growth" in steps_to_run:
