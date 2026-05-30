@@ -924,10 +924,51 @@ async def fetch_tearsheet_inertia(symbol: str) -> dict:
     m = re.search(r"Shares Outstanding\s+([\d,]+(?:\.\d+)?)\s+Nos", body_text)
     if m:
         shares = _sf(m.group(1))
+        result["shares_outstanding"] = shares
         if shares and result.get("ltp") and "market_cap" not in result:
             result["market_cap"] = shares * result["ltp"]
 
-    logger.debug(f"Tearsheet DOM scrape [{symbol}]: {len(result)} fields")
+    # --- Additional fields from page text ---
+    # Price Relative
+    m = re.search(r"Price Relative\s+([\d.]+)", body_text)
+    if m:
+        result["price_relative"] = _sf(m.group(1))
+
+    # F-Score, Z-Score, G-Score
+    m = re.search(r"F-Score[:\s]+(\d+)", body_text)
+    if m:
+        result["f_score"] = int(m.group(1))
+    m = re.search(r"Z-Score[:\s]+([\d.]+)", body_text)
+    if m:
+        result["z_score"] = _sf(m.group(1))
+    m = re.search(r"G-Score[:\s]+(\d+)", body_text)
+    if m:
+        result["g_score"] = int(m.group(1))
+
+    # Value Rank, Growth Rank
+    m = re.search(r"Value Rank[:\s]+([a-zA-Z])", body_text)
+    if m:
+        result["value_rank"] = m.group(1)
+    m = re.search(r"Growth Rank[:\s]+([a-zA-Z])", body_text)
+    if m:
+        result["growth_rank"] = m.group(1)
+
+    # Hydropower-specific fields
+    m = re.search(r"Per MW Cost[:\s]+([\d.]+)\s*Cr", body_text)
+    if m:
+        result["per_mw_cost"] = _sf(m.group(1))
+    m = re.search(r"Installed Capacity[:\s]+([\d.]+)\s*MW", body_text)
+    if m:
+        result["installed_capacity_mw"] = _sf(m.group(1))
+    m = re.search(r"Normal Pay Back[:\s]+([\d.]+)\s*Years?", body_text)
+    if m:
+        result["normal_payback_years"] = _sf(m.group(1))
+    m = re.search(r"Discount Pay Back[:\s]+([\d.]+)\s*Years?", body_text)
+    if m:
+        result["discounted_payback_years"] = _sf(m.group(1))
+
+    logger.info(f"Tearsheet [{symbol}]: {len(result)} fields total")
+    return result
     return result
 
 

@@ -72,6 +72,13 @@ def _build_financials(date_str: str) -> tuple[dict, dict, dict]:
             v = idata.get(k)
             if v is not None:
                 fin[k] = v
+        for k in ("shares_outstanding", "price_relative", "f_score", "z_score",
+                  "g_score", "value_rank", "growth_rank", "per_mw_cost",
+                  "installed_capacity_mw", "normal_payback_years",
+                  "discounted_payback_years"):
+            v = idata.get(k) or fd.get(k)
+            if v is not None:
+                fin[k] = v
         for k in ("pbv", "dividend_yield", "payout_ratio", "qoq_earnings_growth",
                   "yoy_earnings_growth", "distance_from_graham_number", "debt_to_equity",
                   "rsi_14", "mfi_14", "price_relative_strength", "percent_b",

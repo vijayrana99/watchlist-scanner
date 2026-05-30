@@ -129,6 +129,15 @@ def _load_fundamentals(date_str: str, symbol: str) -> dict:
         if v is not None:
             fin[k] = v
 
+    # Additional fields from tearsheet DOM (inertia)
+    for k in ("shares_outstanding", "price_relative", "f_score", "z_score", "g_score",
+              "value_rank", "growth_rank", "per_mw_cost", "installed_capacity_mw",
+              "normal_payback_years", "discounted_payback_years", "today_price",
+              "volume", "percent_change"):
+        v = idata.get(k) or fd.get(k)
+        if v is not None:
+            fin[k] = v
+
     # Fundamental/technical signal indicators (from /ajax/signals)
     for k in ("pbv", "dividend_yield", "payout_ratio", "qoq_earnings_growth",
               "yoy_earnings_growth", "distance_from_graham_number", "debt_to_equity",

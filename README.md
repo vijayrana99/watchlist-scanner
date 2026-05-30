@@ -241,7 +241,7 @@ python run_analysis.py --stock CGH --from-compiled
 - Verdict (BUY/HOLD/SELL) with confidence, target price, stop loss
 - Broker flow analysis (all 5 ranges, flow summary, accumulation/distribution)
 - Price & technical analysis (8-period performance, 52-week position)
-- Fundamental analysis (35+ fields: PE, ROE, EPS, alpha/beta, RSI, MACD, dividend yield, etc.)
+- Fundamental analysis (35+ fields: PE, ROE, EPS, alpha/beta, RSI, MACD, dividend yield, F-Score, Z-Score, etc.)
 - Broker holding changes (8 periods: 1D/1W/1M/6M buyers + sellers with full broker lists)
 - Full financial statements (stock_financials with latest 3 fiscal years)
 - Trader volume sentiment (1D/1W/1M/3M buy/sell depth with ratios)
