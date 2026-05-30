@@ -216,7 +216,7 @@ Analyze a single stock in depth. Compiles ALL available data for the target symb
 
 **Type:** single stock symbol
 **Model:** uses `SINGLE_STOCK_MODEL` env var (defaults to `OPENROUTER_MODEL`)
-**Output:** `output/enriched/single_stock_{SYM}_{DATE}.json` + `.html`
+**Output:** `output/single-stock/{SYM}_{DATE}_compiled.json` + `_report.json` + `_report.html`
 
 **Examples:**
 
@@ -229,17 +229,23 @@ python run_analysis.py --stock NICA --date 2026-05-27
 
 # Force re-fetch all data + analysis
 python run_analysis.py --stock API --force
+
+# Compile only (skip AI, save payload)
+python run_analysis.py --stock CGH --compile-only
+
+# Re-run AI from existing compiled payload
+python run_analysis.py --stock CGH --from-compiled
 ```
 
 **AI Report includes:**
 - Verdict (BUY/HOLD/SELL) with confidence, target price, stop loss
 - Broker flow analysis (all 5 ranges, flow summary, accumulation/distribution)
 - Price & technical analysis (8-period performance, 52-week position)
-- Fundamental analysis (22 fields: PE, ROE, EPS, growth, alpha/beta)
-- Broker holding changes (4 periods: 1D, 1W, 1M, 6M)
-- Full financial statements (stock_financials)
-- Financials menu (available fiscal years)
-- Sector growth comparison
+- Fundamental analysis (35+ fields: PE, ROE, EPS, alpha/beta, RSI, MACD, dividend yield, etc.)
+- Broker holding changes (8 periods: 1D/1W/1M/6M buyers + sellers with full broker lists)
+- Full financial statements (stock_financials with latest 3 fiscal years)
+- Trader volume sentiment (1D/1W/1M/3M buy/sell depth with ratios)
+- Dividend history
 - Risk factors and catalysts
 - 1,200+ word deep dive report (7 sections)
 
