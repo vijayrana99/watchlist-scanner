@@ -969,7 +969,6 @@ async def fetch_tearsheet_inertia(symbol: str) -> dict:
 
     logger.info(f"Tearsheet [{symbol}]: {len(result)} fields total")
     return result
-    return result
 
 
 async def fetch_price_summary(symbol: str) -> list:
