@@ -5,7 +5,7 @@ The AI returns a summary per stock. This module attaches all original scraped da
 from both compiled.json and the per-type compact files so every AI claim can be
 verified against its source.
 
-Output: output/enriched/watchlist_{date}.json
+Output: output/report/watchlist_{date}.json
 """
 
 import json
@@ -255,15 +255,15 @@ def enrich(compiled: dict, watchlist_data: dict, date_str: str) -> dict:
 
 def save_enriched(compiled: dict, watchlist_data: dict, date_str: str) -> Path:
     """
-    Saves the enriched watchlist to output/enriched/watchlist_{date}.json.
+    Saves the enriched watchlist to output/report/watchlist_{date}.json.
 
     Returns the output path.
     """
     enriched = enrich(compiled, watchlist_data, date_str)
-    enriched_dir = config.OUTPUT_DIR / "enriched"
+    enriched_dir = config.OUTPUT_DIR / "report"
     enriched_dir.mkdir(parents=True, exist_ok=True)
     path = enriched_dir / f"watchlist_{date_str}.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(enriched, f, indent=2, ensure_ascii=False)
-    logger.info(f"[enricher] Enriched watchlist saved → enriched/{path.name}")
+    logger.info(f"[enricher] Enriched watchlist saved → report/{path.name}")
     return path

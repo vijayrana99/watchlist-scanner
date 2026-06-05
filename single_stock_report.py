@@ -18,8 +18,8 @@ import logger
 
 def save_single_stock_json(compiled: dict, ai_response: dict, date_str: str, symbol: str) -> Path:
     """Save the combined compiled + AI response as JSON."""
-    single_dir = config.OUTPUT_DIR / "single-stock"
-    single_dir.mkdir(parents=True, exist_ok=True)
+    stock_dir = config.OUTPUT_DIR / "single-stock" / symbol
+    stock_dir.mkdir(parents=True, exist_ok=True)
 
     output = {
         "meta": {
@@ -32,10 +32,11 @@ def save_single_stock_json(compiled: dict, ai_response: dict, date_str: str, sym
         "source_data": compiled.get("market_data", {}),
     }
 
-    path = single_dir / f"{symbol}_{date_str}_report.json"
+    path = stock_dir / f"{symbol}_{date_str}_report.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
 
+    update_index()
     logger.info(f"[single_stock] JSON report saved -> {path}")
     return path
 
@@ -44,9 +45,9 @@ def save_single_stock_html(ai_response: dict, compiled: dict, date_str: str, sym
     """Generate a single-stock HTML report."""
     html = _build_html(ai_response, compiled, date_str, symbol)
 
-    single_dir = config.OUTPUT_DIR / "single-stock"
-    single_dir.mkdir(parents=True, exist_ok=True)
-    path = single_dir / f"{symbol}_{date_str}_report.html"
+    stock_dir = config.OUTPUT_DIR / "single-stock" / symbol
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    path = stock_dir / f"{symbol}_{date_str}_report.html"
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
@@ -62,6 +63,7 @@ def _build_html(ai: dict, compiled: dict, date_str: str, symbol: str) -> str:
     bh = md.get("broker_holdings", {})
     pp = md.get("price_performance", {})
     fs = bh.get("flow_summary", {})
+    fs_week = bh.get("flow_summary_week", {})
     meta = compiled.get("meta", {})
 
     verdict = ai.get("verdict", "N/A")
@@ -76,6 +78,12 @@ def _build_html(ai: dict, compiled: dict, date_str: str, symbol: str) -> str:
 
     ltp = fin.get("ltp") or md.get("market_snapshot", {}).get("today", {}).get("last_price")
     day_chg = md.get("market_snapshot", {}).get("today", {}).get("day_percent_change")
+    turnover = md.get("market_snapshot", {}).get("today", {}).get("session_turnover")
+    key_levels = price_analysis.get("key_levels", {}) if isinstance(price_analysis, dict) else {}
+    support = str(key_levels.get("support", "—")) if key_levels else "—"
+    resistance = str(key_levels.get("resistance", "—")) if key_levels else "—"
+    rsi = fin.get("rsi_14")
+    macd = fin.get("macd")
     sector = md.get("sector", "Unknown")
     nepse = md.get("nepse_index")
     nepse_chg = md.get("nepse_change_pct")
@@ -115,7 +123,7 @@ def _build_html(ai: dict, compiled: dict, date_str: str, symbol: str) -> str:
 <title>{html_escape(symbol)} — Single Stock Report — {html_escape(date_str)}</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,sans-serif;background:#f1f5f9;color:#1e293b;padding:24px;max-width:1200px;margin:0 auto;line-height:1.5}}
+body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,sans-serif;background:#f1f5f9;color:#1e293b;padding:24px;max-width:1400px;margin:0 auto;line-height:1.5}}
 .page-header{{display:flex;align-items:center;gap:16px;margin-bottom:8px;flex-wrap:wrap}}
 .page-header h1{{font-size:1.5em;font-weight:700;color:#0f172a}}
 .page-header .sector-badge{{background:#e2e8f0;color:#475569;padding:3px 10px;border-radius:4px;font-size:0.8em;font-weight:500}}
@@ -129,13 +137,29 @@ body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,sans
 .section h2{{font-size:1.05em;font-weight:600;color:#0f172a;margin-bottom:14px;padding-bottom:8px;border-bottom:2px solid #f1f5f9;display:flex;align-items:center;gap:8px}}
 .section h2::before{{content:'';display:inline-block;width:3px;height:18px;background:#3b82f6;border-radius:2px}}
 .section h3{{font-size:0.95em;font-weight:600;color:#334155;margin:14px 0 8px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}}
-.metric-card{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 10px;text-align:center}}
-.metric-card .label{{color:#64748b;font-size:0.7em;text-transform:uppercase;letter-spacing:0.4px}}
-.metric-card .value{{font-size:1.25em;font-weight:700;margin-top:3px;color:#0f172a}}
-.metric-card .value.positive{{color:#16a34a}}
-.metric-card .value.negative{{color:#dc2626}}
-.metric-card .value.neutral{{color:#d97706}}
+.snap-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}}
+.snap-card{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 10px;text-align:center}}
+.snap-card .label{{color:#64748b;font-size:0.7em;text-transform:uppercase;letter-spacing:0.4px}}
+.snap-card .value{{font-size:1.25em;font-weight:700;margin-top:3px;color:#0f172a}}
+.snap-card .value.positive{{color:#16a34a}}
+.snap-card .value.negative{{color:#dc2626}}
+.snap-card .value.neutral{{color:#d97706}}
+.data-grid{{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}}
+@media(max-width:860px){{.data-grid{{grid-template-columns:1fr 1fr}}}}
+@media(max-width:560px){{.data-grid{{grid-template-columns:1fr}}}}
+.data-card{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden}}
+.data-card .card-head{{background:#f1f5f9;padding:7px 12px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;gap:7px}}
+.data-card .card-head .ch-icon{{font-size:13px;color:#64748b;flex-shrink:0}}
+.data-card .card-head .ch-label{{font-size:0.71em;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:#475569}}
+.data-card table{{width:100%;border-collapse:collapse}}
+.data-card td{{padding:6px 12px;border-bottom:1px solid #f1f5f9;font-size:0.83em}}
+.data-card tr:last-child td{{border-bottom:none}}
+.data-card td:first-child{{color:#64748b}}
+.data-card td:last-child{{text-align:right;font-weight:600;font-family:'SF Mono',Consolas,monospace;font-size:0.88em;color:#0f172a}}
+.data-card tr:nth-child(even) td{{background:rgba(0,0,0,0.012)}}
+.fv-pos{{color:#16a34a!important}}
+.fv-neg{{color:#dc2626!important}}
+.fv-neu{{color:#d97706!important}}
 .exec-summary{{background:#f0f6ff;border:1px solid #bfdbfe;border-left:4px solid #3b82f6;padding:14px 18px;border-radius:8px;margin-bottom:20px;color:#1e40af;line-height:1.65;font-size:0.95em}}
 .exec-summary strong{{color:#1d4ed8}}
 table{{width:100%;border-collapse:collapse;font-size:0.9em}}
@@ -200,39 +224,44 @@ tr:nth-child(even) td{{background:#f8fafc}}
 
 <div class="section">
   <h2>Key Metrics</h2>
-  <div class="grid">
-    <div class="metric-card"><div class="label">LTP</div><div class="value">{ltp if ltp else '—'}</div></div>
-    <div class="metric-card"><div class="label">Day Change</div><div class="value {'positive' if day_chg and day_chg > 0 else 'negative' if day_chg and day_chg < 0 else ''}">{f'{day_chg:+.2f}%' if day_chg else '—'}</div></div>
-    <div class="metric-card"><div class="label">NEPSE</div><div class="value">{nepse if nepse else '—'}</div></div>
-    <div class="metric-card"><div class="label">NEPSE Chg</div><div class="value {'positive' if nepse_chg and nepse_chg > 0 else 'negative' if nepse_chg and nepse_chg < 0 else ''}">{f'{nepse_chg:+.2f}%' if nepse_chg else '—'}</div></div>
-    <div class="metric-card"><div class="label">PE</div><div class="value">{fin.get('pe','—')}</div></div>
-    <div class="metric-card"><div class="label">ROE</div><div class="value">{fin.get('roe','—')}%</div></div>
-    <div class="metric-card"><div class="label">EPS</div><div class="value">{fin.get('eps','—')}</div></div>
-    <div class="metric-card"><div class="label">Book Value</div><div class="value">{fin.get('book_value','—')}</div></div>
-    <div class="metric-card"><div class="label">Market Cap</div><div class="value">{_fmt_market_cap(fin.get('market_cap'))}</div></div>
-    <div class="metric-card"><div class="label">YoY Growth</div><div class="value {'positive' if fin.get('yoy_growth',0) and fin['yoy_growth'] > 0 else 'negative'}">{fin.get('yoy_growth','—')}%</div></div>
-    <div class="metric-card"><div class="label">52W High</div><div class="value">{fin.get('week_52_high','—')}</div></div>
-    <div class="metric-card"><div class="label">52W Low</div><div class="value">{fin.get('week_52_low','—')}</div></div>
+
+  <!-- Row 1: Trader-Critical -->
+  <div class="snap-grid" style="margin-bottom:6px">
+    <div class="snap-card"><div class="label">LTP</div><div class="value">{ltp if ltp else '—'}</div></div>
+    <div class="snap-card"><div class="label">Day Change</div><div class="value {'positive' if day_chg and day_chg > 0 else 'negative' if day_chg and day_chg < 0 else ''}">{f'{day_chg:+.2f}%' if day_chg else '—'}</div></div>
+    <div class="snap-card"><div class="label">Turnover</div><div class="value">{_fmt_turnover(turnover)}</div></div>
+    <div class="snap-card"><div class="label">Support</div><div class="value">{support}</div></div>
+    <div class="snap-card"><div class="label">Resistance</div><div class="value">{resistance}</div></div>
+    <div class="snap-card"><div class="label">RSI (14)</div><div class="value">{rsi if rsi else '—'}</div></div>
+    <div class="snap-card"><div class="label">MACD</div><div class="value" style="font-weight:600;font-size:1.1em;color:{'#16a34a' if macd and 'bull' in str(macd).lower() else '#dc2626' if macd and 'bear' in str(macd).lower() else '#0f172a'}">{macd if macd else '—'}</div></div>
+  </div>
+
+  <!-- Row 2: Fundamental Context -->
+  <div style="color:#94a3b8;font-size:0.7em;text-transform:uppercase;letter-spacing:0.5px;margin:10px 0 6px">Fundamental Context</div>
+  <div class="snap-grid">
+    <div class="snap-card"><div class="label">P/E Ratio</div><div class="value">{fin.get('pe','—')}</div></div>
+    <div class="snap-card"><div class="label">EPS</div><div class="value">{fin.get('eps','—')}</div></div>
+    <div class="snap-card"><div class="label">Debt/Equity</div><div class="value">{fin.get('debt_to_equity','—')}</div></div>
+    <div class="snap-card"><div class="label">YoY EPS</div><div class="value {'positive' if fin.get('yoy_earnings_growth',0) and fin['yoy_earnings_growth'] > 0 else 'negative' if fin.get('yoy_earnings_growth',0) and fin['yoy_earnings_growth'] < 0 else ''}">{f'{fin["yoy_earnings_growth"]:+.2f}%' if fin.get("yoy_earnings_growth") is not None else '—'}</div></div>
   </div>
 </div>
 
 <div class="section">
   <h2>Broker Flow Analysis</h2>
-  <div class="grid" style="margin-bottom:14px">
-    <div class="metric-card"><div class="label">Flow Trend</div><div class="value" style="font-size:1em">{html_escape(broker_flow.get('net_flow_trend','—'))}</div></div>
-    <div class="metric-card"><div class="label">Concentration</div><div class="value">{fs.get('holding_concentration_pct','—')}%</div></div>
-    <div class="metric-card"><div class="label">Buying Brokers</div><div class="value">{fs.get('buying_broker_count','—')}</div></div>
-    <div class="metric-card"><div class="label">Conviction</div><div class="value">{html_escape(broker_flow.get('conviction','—'))}</div></div>
+  <div style="color:#94a3b8;font-size:0.7em;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Week Range</div>
+  <div class="snap-grid" style="margin-bottom:14px">
+    <div class="snap-card"><div class="label">Buying Brokers</div><div class="value">{fs_week.get('buying_broker_count','—')}</div></div>
+    <div class="snap-card"><div class="label">Concentration</div><div class="value">{fs_week.get('holding_concentration_pct','—')}%</div></div>
+    <div class="snap-card"><div class="label">Avg Gain</div><div class="value {'positive' if fs_week.get('avg_gain_week',0) and fs_week['avg_gain_week'] > 0 else 'negative' if fs_week.get('avg_gain_week',0) and fs_week['avg_gain_week'] < 0 else ''}">{f'{fs_week["avg_gain_week"]:+.2f}%' if fs_week.get('avg_gain_week') is not None else '—'}</div></div>
+    <div class="snap-card"><div class="label">Top Holder</div><div class="value" style="font-size:0.95em">{_fmt_holder(fs_week)}</div></div>
   </div>
 
-  <h3>Top Holders (Month Range)</h3>
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th>Broker</th><th style="text-align:right">Hold Qty</th><th style="text-align:right">Gain (Month)</th><th style="text-align:right">Gain (1Y)</th></tr></thead>
-    <tbody>
-    {"".join(f'<tr><td>Broker {h["broker_id"]}</td><td style="text-align:right;font-weight:500">{h.get("hold_quantity", h.get("hold_qty", 0)):,}</td><td style="text-align:right;color:{"#16a34a" if h["gain_month"]>=0 else "#dc2626"};font-weight:500">{h["gain_month"]:+.2f}%</td><td style="text-align:right;color:{"#16a34a" if h["gain_1y"]>=0 else "#dc2626"};font-weight:500">{h["gain_1y"]:+.2f}%</td></tr>' for h in fs.get('top_holders',[]))}
-    </tbody>
-  </table>
+  <div style="color:#94a3b8;font-size:0.7em;text-transform:uppercase;letter-spacing:0.5px;margin:14px 0 6px">Month Range</div>
+  <div class="snap-grid" style="margin-bottom:14px">
+    <div class="snap-card"><div class="label">Flow Trend</div><div class="value" style="font-size:1em">{html_escape(broker_flow.get('net_flow_trend','—'))}</div></div>
+    <div class="snap-card"><div class="label">Concentration</div><div class="value">{fs.get('holding_concentration_pct','—')}%</div></div>
+    <div class="snap-card"><div class="label">Buying Brokers</div><div class="value">{fs.get('buying_broker_count','—')}</div></div>
+    <div class="snap-card"><div class="label">Conviction</div><div class="value">{html_escape(broker_flow.get('conviction','—'))}</div></div>
   </div>
 
   {f'<p style="color:#475569;font-size:0.9em;margin-top:10px;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0">{html_escape(broker_flow.get("analysis",""))}</p>' if broker_flow.get("analysis") else ''}
@@ -243,11 +272,11 @@ tr:nth-child(even) td{{background:#f8fafc}}
 
 <div class="section">
   <h2>Price Analysis</h2>
-  <div class="grid" style="margin-bottom:14px">
-    <div class="metric-card"><div class="label">Momentum</div><div class="value">{html_escape(price_analysis.get('momentum','—'))}</div></div>
-    <div class="metric-card"><div class="label">Volume</div><div class="value">{html_escape(price_analysis.get('volume_assessment','—'))}</div></div>
-    <div class="metric-card"><div class="label">Support</div><div class="value">{html_escape(str(price_analysis.get('key_levels',{}).get('support','—'))) if price_analysis.get('key_levels') else '—'}</div></div>
-    <div class="metric-card"><div class="label">Resistance</div><div class="value">{html_escape(str(price_analysis.get('key_levels',{}).get('resistance','—'))) if price_analysis.get('key_levels') else '—'}</div></div>
+  <div class="snap-grid" style="margin-bottom:14px">
+    <div class="snap-card"><div class="label">Momentum</div><div class="value">{html_escape(price_analysis.get('momentum','—'))}</div></div>
+    <div class="snap-card"><div class="label">Volume</div><div class="value">{html_escape(price_analysis.get('volume_assessment','—'))}</div></div>
+    <div class="snap-card"><div class="label">Support</div><div class="value">{html_escape(str(price_analysis.get('key_levels',{}).get('support','—'))) if price_analysis.get('key_levels') else '—'}</div></div>
+    <div class="snap-card"><div class="label">Resistance</div><div class="value">{html_escape(str(price_analysis.get('key_levels',{}).get('resistance','—'))) if price_analysis.get('key_levels') else '—'}</div></div>
   </div>
   <h3>Price Performance</h3>
   {pp_html}
@@ -259,12 +288,17 @@ tr:nth-child(even) td{{background:#f8fafc}}
 
 <div class="section">
   <h2>Fundamental Analysis</h2>
-  <div class="grid" style="margin-bottom:14px">
-    <div class="metric-card"><div class="label">Valuation</div><div class="value">{html_escape(fundamental.get('valuation','—'))}</div></div>
-    <div class="metric-card"><div class="label">Profitability</div><div class="value">{html_escape(fundamental.get('profitability','—'))}</div></div>
-    <div class="metric-card"><div class="label">Growth</div><div class="value">{html_escape(fundamental.get('growth','—'))}</div></div>
+  <div class="snap-grid" style="margin-bottom:14px">
+    <div class="snap-card"><div class="label">Valuation</div><div class="value">{html_escape(fundamental.get('valuation','—'))}</div></div>
+    <div class="snap-card"><div class="label">Profitability</div><div class="value">{html_escape(fundamental.get('profitability','—'))}</div></div>
+    <div class="snap-card"><div class="label">Growth</div><div class="value">{html_escape(fundamental.get('growth','—'))}</div></div>
   </div>
   {f'<p style="color:#475569;font-size:0.9em;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0">{html_escape(fundamental.get("analysis",""))}</p>' if fundamental.get("analysis") else ''}
+</div>
+
+<div class="section">
+  <h2>All Extracted Data</h2>
+  {_build_fields_table(fin)}
 </div>
 
 <div class="section">
@@ -501,3 +535,278 @@ def _fmt_market_cap(val) -> str:
     if val >= 1e6:
         return f"{val/1e6:.1f}M"
     return f"{val:,}"
+
+
+def _fmt_turnover(val) -> str:
+    if val is None:
+        return "—"
+    if val >= 1e7:
+        return f"NPR {val/1e7:.1f}Cr"
+    if val >= 1e5:
+        return f"NPR {val/1e5:.1f}L"
+    return f"NPR {val:,.0f}"
+
+
+def _fmt_holder(fs: dict) -> str:
+    top = fs.get("top_holders", [])
+    if not top:
+        return "—"
+    h = top[0]
+    bid = h.get("broker_id", "?")
+    qty = h.get("hold_quantity", 0)
+    if isinstance(qty, (int, float)) and qty >= 1000:
+        return f"#{bid} ({qty/1000:.1f}K)"
+    return f"#{bid} ({qty})"
+
+
+FIELD_GROUPS = [
+    ("Company Profile", [
+        ("sector", "Sector", "text"),
+        ("fiscal_year", "Fiscal Year", "text"),
+        ("listed_date", "Listed Date", "text"),
+        ("promoter_holding", "Promoter Holding", "%"),
+        ("public_holding", "Public Holding", "%"),
+    ]),
+    ("Market & Trading", [
+        ("ltp", "LTP", "currency"),
+        ("shares_outstanding", "Shares Outstanding", "shares"),
+        ("market_cap", "Market Cap", "currency"),
+    ]),
+    ("Valuation", [
+        ("pe", "P/E Ratio", "x"),
+        ("pb", "P/B Ratio", "x"),
+        ("book_value", "Book Value", "number"),
+        ("distance_from_graham_number", "Dist. from Graham No.", "%"),
+    ]),
+    ("Profitability", [
+        ("roe", "ROE", "%"),
+        ("eps", "EPS", "number"),
+        ("payout_ratio", "Payout Ratio", "%"),
+        ("dividend_yield", "Dividend Yield", "%"),
+    ]),
+    ("Growth", [
+        ("yoy_growth", "YoY Growth", "%"),
+        ("yoy_earnings_growth", "YoY Earnings Growth", "%"),
+        ("qoq_growth", "QoQ Growth", "%"),
+        ("qoq_earnings_growth", "QoQ Earnings Growth", "%"),
+        ("growth", "Growth (Raw)", "number"),
+    ]),
+    ("Hydropower Operating Metrics", [
+        ("per_mw_cost", "Per MW Cost", "cr"),
+        ("installed_capacity_mw", "Installed Capacity", "mw"),
+        ("normal_payback_years", "Normal Payback", "years"),
+        ("discounted_payback_years", "Discounted Payback", "years"),
+    ]),
+    ("Technical Indicators", [
+        ("rsi_14", "RSI (14)", "number"),
+        ("mfi_14", "MFI (14)", "number"),
+        ("stochastic_14", "Stochastic (14)", "number"),
+        ("macd", "MACD", "text"),
+        ("percent_b", "%B", "number"),
+        ("price_relative_strength", "Price Rel. Strength", "number"),
+        ("price_relative", "Price Relative", "number"),
+    ]),
+    ("Risk & Volatility", [
+        ("beta_3_month", "Beta (3M)", "number"),
+        ("alpha_annualized", "Alpha (Annualized)", "number"),
+        ("sharpe_ratio", "Sharpe Ratio", "number"),
+        ("value_at_risk_95_percent", "VaR (95%)", "number"),
+        ("debt_to_equity", "Debt/Equity", "x"),
+        ("volatility_50_day", "Volatility (50D)", "number"),
+        ("yield_1_year", "Yield (1Y)", "%"),
+    ]),
+    ("Rankings & Scores", [
+        ("f_score", "F-Score", "score"),
+        ("z_score", "Z-Score", "number"),
+        ("g_score", "G-Score", "score"),
+        ("value_rank", "Value Rank", "rank"),
+        ("growth_rank", "Growth Rank", "rank"),
+        ("size_concentration", "Size Concentration", "rank"),
+    ]),
+    ("52-Week Range", [
+        ("week_52_high", "52W High", "currency"),
+        ("week_52_low", "52W Low", "currency"),
+        ("dist_from_52w_high_pct", "Dist. from 52W High", "%"),
+    ]),
+]
+
+
+def _fmt_field_val(val, fmt: str) -> str:
+    """Format a field value for display using fv-pos/fv-neg/fv-neu classes."""
+    if val is None:
+        return "—"
+    if fmt == "currency":
+        if isinstance(val, (int, float)):
+            if abs(val) >= 1e9:
+                return f'NPR {val/1e9:.2f}B'
+            elif abs(val) >= 1e7:
+                return f'NPR {val/1e7:.2f}Cr'
+            elif abs(val) >= 1e3:
+                return f'NPR {val:,.2f}'
+            return f"NPR {val}"
+        return str(val)
+    if fmt == "%":
+        v = float(val)
+        cls = "fv-pos" if v > 0 else ("fv-neg" if v < 0 else "fv-neu")
+        return f'<span class="{cls}">{v:+.2f}%</span>'
+    if fmt == "cr":
+        return f"{float(val):.2f} Cr."
+    if fmt == "mw":
+        return f"{float(val):.2f} MW"
+    if fmt == "years":
+        return f"{float(val):.2f} Years"
+    if fmt == "x":
+        v = float(val)
+        return f"{v:.2f}x"
+    if fmt == "shares":
+        return f"{int(val):,}"
+    if fmt == "score":
+        return f"{int(val)}/9"
+    if fmt == "rank":
+        return str(val).upper() if isinstance(val, str) else str(val)
+    if fmt == "number":
+        v = float(val)
+        if v > 0:
+            return f'<span class="fv-pos">{v:.2f}</span>'
+        elif v < 0:
+            return f'<span class="fv-neg">{v:.2f}</span>'
+        return f"{v:.2f}"
+    return str(val)
+
+
+CARD_ICONS = {
+    "Company Profile": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>',
+    "Market & Trading": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
+    "Valuation": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
+    "Profitability": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    "Growth": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
+    "Hydropower Operating Metrics": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+    "Technical Indicators": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+    "Risk & Volatility": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    "Rankings & Scores": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    "52-Week Range": '<svg class="ch-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
+}
+
+
+def _build_fields_table(fin: dict) -> str:
+    """Build the All Extracted Data section as a 2-column card grid."""
+    if not fin:
+        return '<p style="color:#9ca3af">No extracted data available.</p>'
+
+    cards = []
+    for group_name, fields in FIELD_GROUPS:
+        rows = []
+        for key, label, fmt in fields:
+            val = fin.get(key)
+            if val is None:
+                continue
+            formatted = _fmt_field_val(val, fmt)
+            rows.append(f"<tr><td>{html_escape(label)}</td><td>{formatted}</td></tr>")
+
+        if not rows:
+            continue
+
+        icon = CARD_ICONS.get(group_name, "")
+        cards.append(f'''<div class="data-card">
+<div class="card-head">
+{icon}
+<span class="ch-label">{html_escape(group_name)}</span>
+</div>
+<table>{"".join(rows)}</table>
+</div>''')
+
+    if not cards:
+        return '<p style="color:#9ca3af">No extracted data available.</p>'
+
+    return f'<div class="data-grid">{"".join(cards)}</div>'
+
+
+def update_index() -> None:
+    """Regenerate output/single-stock/index.html from all stock report JSONs."""
+    base = config.OUTPUT_DIR / "single-stock"
+    if not base.exists():
+        return
+
+    rows = []
+    for stock_dir in sorted(base.iterdir()):
+        if not stock_dir.is_dir() or stock_dir.name == "index.html":
+            continue
+        reports = sorted(stock_dir.glob(f"{stock_dir.name}_*_report.json"), reverse=True)
+        if not reports:
+            continue
+        latest = reports[0]
+        date_str = latest.stem.split("_")[-2] if "_" in latest.stem else "?"
+        try:
+            with open(latest) as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+
+        ai = data.get("ai_analysis", {})
+        verdict = ai.get("verdict", "—")
+        confidence = ai.get("confidence", "—")
+        target = ai.get("target_price", "—")
+        stop = ai.get("stop_loss", "—")
+        horizon = ai.get("time_horizon", "—")
+
+        html_path = stock_dir / f"{stock_dir.name}_{date_str}_report.html"
+        json_path = stock_dir / f"{stock_dir.name}_{date_str}_report.json"
+        has_html = f'<a href="{stock_dir.name}/{html_path.name}">HTML</a>' if html_path.exists() else "—"
+        has_json = f'<a href="{stock_dir.name}/{json_path.name}">JSON</a>' if json_path.exists() else "—"
+
+        vc = {"BUY": "#16a34a", "HOLD": "#d97706", "SELL": "#dc2626"}.get(verdict, "#6b7280")
+        cc = {"High": "#16a34a", "Medium": "#d97706", "Low": "#dc2626"}.get(confidence, "#6b7280")
+
+        rows.append(f"""<tr>
+<td style="font-weight:700">{stock_dir.name}</td>
+<td style="color:#94a3b8">{date_str}</td>
+<td style="color:{vc};font-weight:700">{verdict}</td>
+<td style="color:{cc}">{confidence}</td>
+<td style="text-align:right">{target}</td>
+<td style="text-align:right">{stop}</td>
+<td style="font-size:0.85em;color:#64748b">{horizon}</td>
+<td style="text-align:center">{has_html} {has_json}</td>
+</tr>""")
+
+    if not rows:
+        return
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Single Stock Reports — Index</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,sans-serif;background:#f1f5f9;color:#1e293b;padding:24px;max-width:1200px;margin:0 auto;line-height:1.5}}
+h1{{font-size:1.3em;font-weight:700;color:#0f172a;margin-bottom:4px}}
+.sub{{color:#94a3b8;font-size:0.85em;margin-bottom:16px}}
+table{{width:100%;border-collapse:collapse;font-size:0.88em;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.06)}}
+th{{background:#1e293b;color:#f1f5f9;font-size:0.7em;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;padding:10px 12px;text-align:left}}
+td{{padding:9px 12px;border-bottom:1px solid #f1f5f9}}
+tr:last-child td{{border-bottom:none}}
+tr:hover td{{background:#f8fafc}}
+a{{color:#3b82f6;text-decoration:none;font-weight:500}}
+a:hover{{text-decoration:underline}}
+.count{{color:#64748b;font-size:0.85em;margin-top:8px}}
+@media(max-width:700px){{th,td{{font-size:0.78em;padding:7px 8px}}}}
+</style>
+</head>
+<body>
+<h1>Single Stock Reports</h1>
+<p class="sub">Generated {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
+<table>
+<thead><tr>
+<th>Symbol</th><th>Date</th><th>Verdict</th><th>Confidence</th><th style="text-align:right">Target</th><th style="text-align:right">Stop</th><th>Horizon</th><th style="text-align:center">Links</th>
+</tr></thead>
+<tbody>{"".join(rows)}</tbody>
+</table>
+<p class="count">{len(rows)} report(s)</p>
+</body>
+</html>"""
+
+    path = base / "index.html"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(html)
+    logger.info(f"[single_stock] Index updated -> {path}")

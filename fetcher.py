@@ -953,19 +953,29 @@ async def fetch_tearsheet_inertia(symbol: str) -> dict:
     if m:
         result["growth_rank"] = m.group(1)
 
-    # Hydropower-specific fields
-    m = re.search(r"Per MW Cost[:\s]+([\d.]+)\s*Cr", body_text)
+    # Hydropower-specific fields (support both format variants)
+    m = re.search(r"(?:Per MW Cost|Cost/MW)[:\s]*([\d.]+)\s*Cr", body_text)
     if m:
         result["per_mw_cost"] = _sf(m.group(1))
     m = re.search(r"Installed Capacity[:\s]+([\d.]+)\s*MW", body_text)
     if m:
         result["installed_capacity_mw"] = _sf(m.group(1))
-    m = re.search(r"Normal Pay Back[:\s]+([\d.]+)\s*Years?", body_text)
+    m = re.search(r"Normal Pay(?:back|\s+Back)[:\s]+([\d.]+)\s*Years?", body_text)
     if m:
         result["normal_payback_years"] = _sf(m.group(1))
-    m = re.search(r"Discount Pay Back[:\s]+([\d.]+)\s*Years?", body_text)
+    m = re.search(r"Discounted(?: Pay)?(?:back|\s+Back)[:\s]+([\d.]+)\s*Years?", body_text)
     if m:
         result["discounted_payback_years"] = _sf(m.group(1))
+
+    # Growth (raw field from master data)
+    m = re.search(r"\bGrowth[:\s]+([\d.]+)", body_text)
+    if m:
+        result["growth"] = _sf(m.group(1))
+
+    # Size Concentration (from master data)
+    m = re.search(r"Size Concentration[:\s]+([a-zA-Z])", body_text)
+    if m:
+        result["size_concentration"] = m.group(1)
 
     logger.info(f"Tearsheet [{symbol}]: {len(result)} fields total")
     return result

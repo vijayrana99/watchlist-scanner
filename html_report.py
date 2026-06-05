@@ -1,8 +1,8 @@
 """
 html_report.py — Generates the NEPSE Watchlist Dashboard from enriched watchlist JSON.
 
-Reads from output/enriched/watchlist_{date}.json and produces
-output/enriched/watchlist_{date}.html using the dashboard template design.
+Reads from output/report/watchlist_{date}.json and produces
+output/report/watchlist_{date}.html using the dashboard template design.
 """
 
 import json
@@ -40,7 +40,7 @@ def _extract_action_summary(deep_dive: str) -> str:
 
 def save_report_from_json(date_str: str) -> Path | None:
     """Load enriched JSON and generate dashboard HTML."""
-    json_path = config.OUTPUT_DIR / "enriched" / f"watchlist_{date_str}.json"
+    json_path = config.OUTPUT_DIR / "report" / f"watchlist_{date_str}.json"
     if not json_path.exists():
         logger.warning(f"[html_report] Enriched JSON not found: {json_path}")
         return None
@@ -54,12 +54,12 @@ def save_report_from_json(date_str: str) -> Path | None:
 def save_report(enriched_data: dict, date_str: str) -> Path:
     """Generate and save dashboard HTML."""
     html = build_html(enriched_data)
-    enriched_dir = config.OUTPUT_DIR / "enriched"
+    enriched_dir = config.OUTPUT_DIR / "report"
     enriched_dir.mkdir(parents=True, exist_ok=True)
     path = enriched_dir / f"watchlist_{date_str}.html"
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
-    logger.info(f"[html_report] Dashboard saved → enriched/{path.name}")
+    logger.info(f"[html_report] Dashboard saved → report/{path.name}")
     return path
 
 

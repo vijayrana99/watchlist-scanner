@@ -131,9 +131,9 @@ def _load_fundamentals(date_str: str, symbol: str) -> dict:
 
     # Additional fields from tearsheet DOM (inertia)
     for k in ("shares_outstanding", "price_relative", "f_score", "z_score", "g_score",
-              "value_rank", "growth_rank", "per_mw_cost", "installed_capacity_mw",
-              "normal_payback_years", "discounted_payback_years", "today_price",
-              "volume", "percent_change"):
+              "value_rank", "growth_rank", "growth", "size_concentration", "per_mw_cost",
+              "installed_capacity_mw", "normal_payback_years", "discounted_payback_years",
+              "today_price", "volume", "percent_change"):
         v = idata.get(k) or fd.get(k)
         if v is not None:
             fin[k] = v
@@ -430,12 +430,11 @@ def _extract_symbol_snapshot(hs_compact: dict, symbol: str) -> dict:
 
 
 def _compute_flow_summary(broker_holdings: dict) -> None:
-    """Pre-compute flow_summary for the single stock."""
+    """Pre-compute flow_summary (month) and flow_summary_week for the single stock."""
     ranges = broker_holdings.get("ranges", {})
-    month_range = ranges.get("month", {})
-    month_brokers = month_range.get("brokers", [])
-    year_range = ranges.get("1_year", {})
-    year_brokers = year_range.get("brokers", [])
+    month_brokers = ranges.get("month", {}).get("brokers", [])
+    week_brokers = ranges.get("week", {}).get("brokers", [])
+    year_brokers = ranges.get("1_year", {}).get("brokers", [])
 
     if not month_brokers:
         return
@@ -446,6 +445,7 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
             g = row[7]
             year_gain[row[0]] = g if isinstance(g, (int, float)) else 0
 
+    # --- Month-range flow_summary (unchanged for backward compat) ---
     holding = []
     buying_ids = set()
     for row in month_brokers:
@@ -483,6 +483,45 @@ def _compute_flow_summary(broker_holdings: dict) -> None:
         "top_holders": top_holders,
         "avg_gain_month": avg_gain_m,
         "avg_gain_1y": avg_gain_y,
+    }
+
+    # --- Week-range flow_summary_week ---
+    week_holding = []
+    week_buying_ids = set()
+    for row in week_brokers:
+        if not isinstance(row, list) or len(row) < 8:
+            continue
+        bid = row[0]
+        qty = row[5]
+        gain_w = row[7] if isinstance(row[7], (int, float)) else 0
+        gain_y = year_gain.get(bid, 0)
+        if isinstance(qty, (int, float)) and qty > 0:
+            week_buying_ids.add(bid)
+            week_holding.append((bid, qty, gain_w, gain_y))
+
+    week_holding.sort(key=lambda x: x[1], reverse=True)
+    week_total = sum(h[1] for h in week_holding)
+    week_concentration = round((week_holding[0][1] / week_total * 100), 1) if week_total > 0 and week_holding else 0
+
+    week_top = [
+        {"broker_id": h[0], "hold_quantity": h[1], "gain_week": round(h[2], 2), "gain_1y": round(h[3], 2)}
+        for h in week_holding[:5]
+    ]
+
+    week_top5 = week_holding[:5]
+    avg_gain_w = round(sum(h[2] for h in week_top5) / len(week_top5), 2) if week_top5 else 0
+    avg_gain_y_w = round(sum(h[3] for h in week_top5) / len(week_top5), 2) if week_top5 else 0
+
+    broker_holdings["flow_summary_week"] = {
+        "_note": (
+            "Pre-computed — read directly. buying_broker_count, concentration, "
+            "top_holders from week range. gain_week = gain on week position."
+        ),
+        "buying_broker_count": len(week_buying_ids),
+        "holding_concentration_pct": week_concentration,
+        "top_holders": week_top,
+        "avg_gain_week": avg_gain_w,
+        "avg_gain_1y": avg_gain_y_w,
     }
 
 

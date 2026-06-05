@@ -122,8 +122,8 @@ def parse_args():
         help="Skip compilation/scoring — load compiled.json directly for AI analysis.",
     )
     parser.add_argument(
-        "--stock", default=None, metavar="SYMBOL",
-        help="Analyze a single stock in depth (e.g., --stock AKJCL).",
+        "--stock", default=None, nargs="+", metavar="SYMBOL",
+        help="Analyze one or more stocks (comma or space separated, e.g. --stock SMHL,TAMOR or --stock SMHL TAMOR).",
     )
     parser.add_argument(
         "--compile-only", action="store_true", default=False,
@@ -529,132 +529,146 @@ async def main():
 
     # --- Single stock deep dive analysis ---
     if args.stock:
-        symbol = args.stock.upper()
-        logger.info("=" * 60)
-        logger.info(f"Single Stock Deep Dive: {symbol}")
-        logger.info(f"Date: {date_str}")
-        logger.info("=" * 60)
-
+        symbols = []
+        for s in args.stock:
+            for part in s.split(","):
+                part = part.strip().upper()
+                if part:
+                    symbols.append(part)
         from pathlib import Path as _Path
         single_dir = config.OUTPUT_DIR / "single-stock"
         single_dir.mkdir(parents=True, exist_ok=True)
-        compiled_path = f"{symbol}_{date_str}_compiled.json"
-        cached_compiled_path = single_dir / compiled_path
 
-        # From-compiled: skip fetch + compile, load cached payload, send to AI
-        if args.from_compiled:
-            logger.info("[1/3] Loading cached compiled payload...")
-            if cached_compiled_path.exists():
-                with open(cached_compiled_path) as f:
-                    compiled = json.load(f)
+        # Global context: fetch once, reuse for all symbols
+        global_fetched = False
+
+        for sym_idx, symbol in enumerate(symbols, 1):
+            logger.info("=" * 60)
+            logger.info(f"Single Stock Deep Dive [{sym_idx}/{len(symbols)}]: {symbol}")
+            logger.info(f"Date: {date_str}")
+            logger.info("=" * 60)
+
+            stock_dir = single_dir / symbol
+            stock_dir.mkdir(parents=True, exist_ok=True)
+            compiled_path = f"{symbol}_{date_str}_compiled.json"
+            cached_compiled_path = stock_dir / compiled_path
+
+            # From-compiled: skip fetch + compile, load cached payload, send to AI
+            if args.from_compiled:
+                logger.info("[1/3] Loading cached compiled payload...")
+                if cached_compiled_path.exists():
+                    with open(cached_compiled_path) as f:
+                        compiled = json.load(f)
+                else:
+                    logger.error(f"compiled payload not found: {cached_compiled_path}")
+                    logger.error("Run without --from-compiled first to generate it.")
+                    continue
+                logger.info("[2/3] Calling AI...")
+                pk = compiled["market_data"]
+                user_message = json.dumps(pk, ensure_ascii=False, default=str)
+                model = config.SINGLE_STOCK_MODEL
+                try:
+                    ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
+                except Exception as e:
+                    logger.error(f"  AI call failed: {e}")
+                    ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
+                logger.info("[3/3] Saving reports...")
+                single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+                single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
+                logger.success(f"{symbol}: {ai_response.get('verdict', 'N/A')} ({ai_response.get('confidence', 'N/A')})")
+                continue
+
+            # Step 1: Check cache
+            logger.info("[1/5] Checking cache...")
+            status = single_stock_compiler.check_stock_data(date_str, symbol)
+            available = sum(1 for v in status.values() if v["exists"])
+            total = len(status)
+
+            # Compile-only: skip fetch and AI, just compile from cache
+            if args.compile_only:
+                logger.info(f"[2/5] Compile-only mode (skip fetch, no AI)...")
+                compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+                with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                    json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+                logger.success(f"Compile-only. Payload saved -> {cached_compiled_path}")
+                continue
+
+            # Step 2: Fetch missing data if needed
+            per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
+                              "bh_month", "bh_3m", "bh_changes", "price_summary",
+                              "price_perf", "stock_financials", "fin_menu", "dividend"}
+            per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
+            missing_count = total - available
+
+            if per_stock_missing or args.force:
+                if not global_fetched:
+                    logger.info(f"[2/5] Per-stock data missing or --force. Launching browser...")
+                    playwright, browser, page = await _create_authenticated_request_context()
+                    fetcher.set_browser_page(page)
+                    # Fetch global context once for all symbols
+                    await single_stock_compiler.fetch_global_context(page, date_str, force=args.force)
+                    global_fetched = True
+                else:
+                    logger.info(f"[2/5] Fetching per-stock data for {symbol}...")
+
+                await single_stock_compiler.fetch_for_stock(page, date_str, symbol, force=args.force)
             else:
-                logger.error(f"compiled payload not found: {cached_compiled_path}")
-                logger.error("Run without --from-compiled first to generate it.")
-                sys.exit(1)
-            logger.info("[2/3] Calling AI...")
+                logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
+
+            # Step 3: Compile payload (or load cached)
+            cached_compiled = None
+            if not args.force and cached_compiled_path.exists():
+                with open(cached_compiled_path) as f:
+                    cached_compiled = json.load(f)
+
+            if cached_compiled and not args.force:
+                logger.info("[3/5] Loading cached compiled payload...")
+                compiled = cached_compiled
+            else:
+                logger.info("[3/5] Compiling payload...")
+                compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+                with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                    json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+                logger.info(f"  Saved -> {cached_compiled_path}")
+
+            data_summary = compiled["meta"]["data_summary"]
+            if data_summary["missing_list"]:
+                logger.warning(f"  Missing: {', '.join(data_summary['missing_list'][:8])}")
+                if len(data_summary["missing_list"]) > 8:
+                    logger.warning(f"  ... and {len(data_summary['missing_list']) - 8} more")
+
+            # Step 4: Send to AI with single stock model
+            logger.info("[4/5] Calling AI...")
             pk = compiled["market_data"]
             user_message = json.dumps(pk, ensure_ascii=False, default=str)
             model = config.SINGLE_STOCK_MODEL
+            logger.info(f"  Model: {model} | {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
+
             try:
                 ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
             except Exception as e:
                 logger.error(f"  AI call failed: {e}")
                 ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
-            logger.info("[3/3] Saving reports...")
-            single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
-            single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
-            logger.success(f"Verdict: {ai_response.get('verdict', 'N/A')} ({ai_response.get('confidence', 'N/A')})")
-            sys.exit(0)
 
-        # Step 1: Check cache
-        logger.info("[1/5] Checking cache...")
-        status = single_stock_compiler.check_stock_data(date_str, symbol)
-        available = sum(1 for v in status.values() if v["exists"])
-        total = len(status)
+            # Step 5: Save reports
+            logger.info("[5/5] Saving reports...")
+            json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+            html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
 
-        # Compile-only: skip fetch and AI, just compile from cache
-        if args.compile_only:
-            logger.info(f"[2/5] Compile-only mode (skip fetch, no AI)...")
-            compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
-            with open(cached_compiled_path, "w", encoding="utf-8") as f:
-                json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
-            logger.success(f"Compile-only. Payload saved -> {cached_compiled_path}")
-            sys.exit(0)
+            verdict = ai_response.get("verdict", "N/A")
+            confidence = ai_response.get("confidence", "N/A")
+            executive = ai_response.get("executive_summary", "")
+            logger.success(f"{symbol}: {verdict} ({confidence})")
+            if executive:
+                logger.info(f"  Summary: {executive[:160]}...")
 
-        # Step 2: Fetch missing data if needed
-        per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
-                          "bh_month", "bh_3m", "bh_changes", "price_summary",
-                          "price_perf", "stock_financials", "fin_menu", "dividend"}
-        per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
-        missing_count = total - available
-
-        if per_stock_missing or args.force:
-            logger.info(f"[2/5] Per-stock data missing or --force. Launching browser...")
-            playwright, browser, page = await _create_authenticated_request_context()
-            fetcher.set_browser_page(page)
-
-            await single_stock_compiler.fetch_for_stock(page, date_str, symbol, force=args.force)
-            await single_stock_compiler.fetch_global_context(page, date_str, force=args.force)
-
+        if global_fetched:
             await fetcher.close_request_context()
             await browser.close()
             await playwright.stop()
-            logger.success("[2/5] Fetch complete. Browser closed.")
-        else:
-            logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
+            logger.success("Browser closed.")
 
-        # Step 3: Compile payload (or load cached)
-
-        cached_compiled = None
-        if not args.force and cached_compiled_path.exists():
-            with open(cached_compiled_path) as f:
-                cached_compiled = json.load(f)
-
-        if cached_compiled and not args.force:
-            logger.info("[3/5] Loading cached compiled payload...")
-            compiled = cached_compiled
-        else:
-            logger.info("[3/5] Compiling payload...")
-            compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
-            with open(cached_compiled_path, "w", encoding="utf-8") as f:
-                json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
-            logger.info(f"  Saved -> {cached_compiled_path}")
-
-        data_summary = compiled["meta"]["data_summary"]
-
-        if data_summary["missing_list"]:
-            logger.warning(f"  Missing: {', '.join(data_summary['missing_list'][:8])}")
-            if len(data_summary["missing_list"]) > 8:
-                logger.warning(f"  ... and {len(data_summary['missing_list']) - 8} more")
-
-        # Step 4: Send to AI with single stock model
-        logger.info("[4/5] Calling AI...")
-        pk = compiled["market_data"]
-        user_message = json.dumps(pk, ensure_ascii=False, default=str)
-        model = config.SINGLE_STOCK_MODEL
-        logger.info(f"  Model: {model} | {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
-
-        try:
-            ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
-        except Exception as e:
-            logger.error(f"  AI call failed: {e}")
-            ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
-
-        # Step 5: Save reports
-        logger.info("[5/5] Saving reports...")
-        json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
-        html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
-
-        verdict = ai_response.get("verdict", "N/A")
-        confidence = ai_response.get("confidence", "N/A")
-        executive = ai_response.get("executive_summary", "")
-        logger.success(f"Verdict: {verdict} ({confidence})")
-        if executive:
-            logger.info(f"Summary: {executive[:200]}...")
-
-        logger.info(f"JSON: {json_path}")
-        logger.info(f"HTML: {html_path}")
-        logger.success("Single stock analysis complete.")
+        logger.success(f"Batch complete: {len(symbols)} stock(s) analyzed.")
         sys.exit(0)
 
     # ══════════════════════════════════════════════════════════════════════════
@@ -1161,7 +1175,6 @@ async def main():
             "output": watchlist_data,
         }
         session_store.save_session(session_data)
-        output.save_output(watchlist_data, session_data, date_str=date_str)
 
         logger.info("-" * 60)
         logger.success("Run complete.")

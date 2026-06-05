@@ -210,13 +210,13 @@ python run_analysis.py --steps ai --from-compiled --date 2026-05-17
 
 ---
 
-#### `--stock SYMBOL`
+#### `--stock SYMBOL [SYMBOL ...]`
 
-Analyze a single stock in depth. Compiles ALL available data for the target symbol (36 data types) into one payload and sends it to AI for a comprehensive research report. Auto-fetches missing per-stock data via browser if not cached. Skips browser if all per-stock data is already cached.
+Analyze one or more stocks in depth. Compiles ALL available data for each target symbol (27 data types) into a payload and sends it to AI for a comprehensive research report. Auto-fetches missing per-stock data via browser if not cached. Skips browser if all per-stock data is already cached.
 
-**Type:** single stock symbol
+**Type:** one or more stock symbols (comma or space separated)
 **Model:** uses `SINGLE_STOCK_MODEL` env var (defaults to `OPENROUTER_MODEL`)
-**Output:** `output/single-stock/{SYM}_{DATE}_compiled.json` + `_report.json` + `_report.html`
+**Output:** `output/single-stock/{SYM}/{SYM}_{DATE}_report.html` + `_report.json` + `_compiled.json`
 
 **Examples:**
 
@@ -224,17 +224,14 @@ Analyze a single stock in depth. Compiles ALL available data for the target symb
 # Deep-dive analysis (uses cache, fetches missing data)
 python run_analysis.py --stock AKJCL
 
-# Analyze a stock from a past date
-python run_analysis.py --stock NICA --date 2026-05-27
+# Multiple stocks (space separated)
+python run_analysis.py --stock SMHL TAMOR KHPL
 
-# Force re-fetch all data + analysis
-python run_analysis.py --stock API --force
+# Multiple stocks (comma separated)
+python run_analysis.py --stock SMHL,TAMOR,KHPL
 
-# Compile only (skip AI, save payload)
-python run_analysis.py --stock CGH --compile-only
-
-# Re-run AI from existing compiled payload
-python run_analysis.py --stock CGH --from-compiled
+# Batch of 9 stocks with force re-fetch
+python run_analysis.py --stock PROFL ADBL RLFL GUFL NIL MLBL SCB KSBBL --force
 ```
 
 **AI Report includes:**
@@ -288,32 +285,87 @@ python run_analysis.py --steps top-accumulation broker-picks looser-gainer
 
 ## Single Stock Deep Dive
 
-The `--stock` flag generates a comprehensive research report for any single NEPSE stock. It compiles all 36 available data types (if cached) into one payload and sends it to AI for analysis.
+The `--stock` flag generates a comprehensive research report for any NEPSE stock. It compiles all 27 available data types into one payload and sends it to AI for analysis.
 
 ```
-python run_analysis.py --stock SYMBOL [--date YYYY-MM-DD] [--force]
+python run_analysis.py --stock SYMBOL [--date YYYY-MM-DD] [--force] [--compile-only] [--from-compiled]
 ```
+
+### Data Included (27 data types)
+
+| Category | Data Types |
+|----------|-----------|
+| Fundamentals | stock_fundamentals, tearsheet_inertia, financials_menu |
+| Broker Holdings | 5 ranges (today/week/month/3m/1y) + flow_summary + flow_summary_week |
+| Broker Flow | broker_holding_changes (1D/1W/1M/6M) |
+| Price Data | price_summary (30 days), price_performance (8 periods) + sector/NEPSE comparison |
+| Financial Statements | stock_financials (full fiscal year data) |
+| Market Context | NEPSE index, home_summary snapshot, top gainers/losers |
+| Sentiment | trader_volume_sentiment (1D/1W/1M/3M) |
+| Events | promoter_lock, dividend_history |
+
+### Fields Extracted (41 sent to AI)
+
+**From tearsheet DOM text (19 fields):**
+`market_cap`, `sector`, `listed_date`, `promoter_holding`, `public_holding`, `fiscal_year`, `qoq_growth`, `yoy_growth`, `book_value`, `eps`, `roe`, `pe`, `pb`, `ltp`, `shares_outstanding`, `per_mw_cost`, `installed_capacity_mw`, `normal_payback_years`, `discounted_payback_years`
+
+**From `/ajax/signals` API (22 fields):**
+`rsi_14`, `macd`, `pbv`, `dividend_yield`, `debt_to_equity`, `mfi_14`, `stochastic_14`, `percent_b`, `price_relative_strength`, `alpha_annualized`, `beta_3_month`, `sharpe_ratio`, `value_at_risk_95_percent`, `payout_ratio`, `yield_1_year`, `qoq_earnings_growth`, `yoy_earnings_growth`, `distance_from_graham_number`, `all_time_high`, `all_time_low`, `volatility_50_day`, `last_traded_price`
+
+### HTML Report Sections
+
+| Section | Content |
+|---------|---------|
+| Verdict Bar | BUY/HOLD/SELL with confidence, target, stop, horizon |
+| Executive Summary | 3-4 sentence AI overview with key drivers |
+| Key Metrics | Row 1: Trader-critical (LTP, Day Change, Turnover, Support, Resistance, RSI, MACD) · Row 2: Fundamental context (P/E, EPS, D/E, YoY EPS) |
+| All Extracted Data | 2-column card grid (3 per row on wide screens). Groups: Company Profile, Market & Trading, Valuation, Profitability, Growth, Hydropower Operating Metrics, Technical Indicators, Risk & Volatility, Rankings & Scores, 52-Week Range |
+| Broker Flow Analysis | Week range + Month range snap cards, AI analysis, tabbed broker holdings (Week/Month/3M/1Y) |
+| Price Analysis | Momentum/Volume/Support/Resistance cards, price performance bars, sector/NEPSE comparison table |
+| Fundamental Analysis | Valuation/Profitability/Growth rating cards with AI analysis |
+| Risk Factors | Severity-coded cards |
+| Catalysts | Impact-coded cards with timeframe |
+| Deep Dive Report | 7-section markdown rendered to HTML |
+
+### CLI Flags for Single Stock
+
+| Flag | Description |
+|------|-------------|
+| `--force` | Re-fetch all per-stock data + global context via browser |
+| `--compile-only` | Compile from cache only (skip AI). Saves `_compiled.json`. |
+| `--from-compiled` | Load cached `_compiled.json` and run AI only. Use to re-run AI without re-fetching. |
+
+### Extractable Fields by Source
+
+| Source | Fields | Status |
+|--------|--------|--------|
+| DOM text (via Playwright) | 19 fields incl. hydropower | ✅ Working |
+| Signals API (`/ajax/signals/{SYM}`) | 22 fields | ✅ Working |
+| Price comparison API | Stock vs sector vs NEPSE | ✅ Working |
+| Inertia JSON (`X-Inertia` AJAX) | f_score, z_score, g_score, value_rank, growth_rank, price_relative | ❌ Cloudflare blocked |
+| Company profile (Inertia) | website, CEO, BODs, company description | ❌ Cloudflare blocked |
+
+### Hydropower-Specific Fields
+
+Extracted from tearsheet DOM text using regex patterns:
+
+| Field | Regex Pattern | Example |
+|-------|---------------|---------|
+| `per_mw_cost` | `(?:Per MW Cost\|Cost/MW)[:\s]*([\d.]+)\s*Cr` | 18.97 Cr. |
+| `installed_capacity_mw` | `Installed Capacity[:\s]+([\d.]+)\s*MW` | 44.00 MW |
+| `normal_payback_years` | `Normal Pay(?:back\|\s+Back)[:\s]+([\d.]+)\s*Years?` | 6.28 Years |
+| `discounted_payback_years` | `Discounted(?: Pay)?(?:back\|\s+Back)[:\s]+([\d.]+)\s*Years?` | 11.10 Years |
+
+Supports multiple format variants (e.g., "Normal Payback" and "Normal Pay Back").
 
 ### Output Files
 
 | File | Location | Description |
 |------|----------|-------------|
-| `single_stock_{SYM}_{DATE}.json` | `output/enriched/` | Full AI response + all source data |
-| `single_stock_{SYM}_{DATE}.html` | `output/enriched/` | Interactive HTML report |
-
-### Data Included (36 types)
-
-| Category | Data Types |
-|----------|-----------|
-| Fundamentals | stock_fundamentals, tearsheet_inertia, financials_menu |
-| Broker Holdings | 5 ranges (today/week/month/3m/1y) + flow_summary |
-| Broker Flow | broker_holding_changes (1D/1W/1M/6M) |
-| Price Data | price_summary (30 days), price_performance (8 periods) |
-| Financial Statements | stock_financials (full fiscal year data) |
-| Market Context | NEPSE index, home_summary snapshot, top gainers/losers |
-| Broker Activity | top_accumulation, top_distribution, broker_picks |
-| Sector | sector_growth CAGR data |
-| Events | promoter_lock |
+| `{SYM}_{DATE}_compiled.json` | `output/single-stock/{SYM}/` | Full compiled payload sent to AI |
+| `{SYM}_{DATE}_report.json` | `output/single-stock/{SYM}/` | AI analysis + all source data |
+| `{SYM}_{DATE}_report.html` | `output/single-stock/{SYM}/` | Interactive research report |
+| `index.html` | `output/single-stock/` | Cross-stock dashboard (auto-generated)
 
 
 ## Pipeline Steps Reference
@@ -352,6 +404,15 @@ python run_analysis.py --stock SYMBOL [--date YYYY-MM-DD] [--force]
 
 ## Output Structure
 
+### File Counts
+
+| Pipeline | Files Written | Description |
+|----------|--------------|-------------|
+| Full bulk run (10 stocks) | ~284 | 99 global + 170 per-stock + 15 compiled/output |
+| Single stock (--force, no cache) | 34 | 13 global + 21 per stock |
+| Batch of 10 stocks (--force) | 223 | 13 global + 10 × 21 per stock |
+| Single stock (--from-compiled) | 3 | 3 output files + index update |
+
 ### Per-date directory (`output/YYYY-MM-DD/`)
 
 ```
@@ -377,21 +438,27 @@ output/2026-05-17/
 
 ### Top-level output
 
-| File | Description |
-|------|-------------|
-| `output/enriched/watchlist_{date}.json` | AI analysis + full compiled source data per stock |
-| `output/enriched/watchlist_{date}.html` | Interactive Material Design 3 dashboard |
+| File / Dir | Description |
+|------------|-------------|
+| `output/report/watchlist_{date}.json` | AI analysis + full compiled source data per stock |
+| `output/report/watchlist_{date}.html` | Interactive Material Design 3 dashboard |
 | `output/prompts/ai_prompt_{date}_{time}.json` | Full AI prompt snapshot for inspection |
 | `output/{date}/compiled.json` | Full compacted data sent to AI |
 | `output/{date}/watchlist.json` | Raw AI response (untouched original) |
 
 ### Single Stock output
 
-| File | Location | Description |
-|------|----------|-------------|
-| `{SYM}_{DATE}_compiled.json` | `output/single-stock/` | Full compiled payload sent to AI (compact JSON) |
-| `{SYM}_{DATE}_report.json` | `output/single-stock/` | AI analysis + all 36 source data types |
-| `{SYM}_{DATE}_report.html` | `output/single-stock/` | Interactive single stock research report |
+```
+output/single-stock/
+├── index.html                         ← Dashboard: all stocks, verdicts, links
+├── SMHL/
+│   ├── SMHL_{DATE}_compiled.json      ← Full compiled payload sent to AI
+│   ├── SMHL_{DATE}_report.json        ← AI analysis + all source data
+│   └── SMHL_{DATE}_report.html        ← Interactive research report
+├── TAMOR/
+│   └── ...
+└── ... (one subdirectory per stock)
+```
 
 
 ## How It Works
@@ -411,7 +478,7 @@ output/2026-05-17/
 
 ```
 watchlist-scanner/
-├── run_analysis.py            # Entry point — full pipeline orchestrator
+├── run_analysis.py            # Entry point — full pipeline + single stock orchestrator
 ├── config.py                  # .env vars, API URLs, endpoints, thresholds
 ├── login.py                   # Playwright browser auth + Cloudflare Turnstile bypass
 ├── fetcher.py                 # 14+ API endpoint functions + concurrent fetch orchestrators
@@ -421,11 +488,11 @@ watchlist-scanner/
 ├── ai_client.py               # OpenRouter API client with JSON extraction/retry
 ├── output.py                  # Terminal (rich) + JSON + HTML output
 ├── output_manager.py          # Per-call persistence + compact compilers
-├── compiler.py                # Reads compacts → compiled.json + pre-computes flow_summary
-├── single_stock_compiler.py   # Compiles all 36 data types for single stock analysis
-├── single_stock_report.py     # JSON + HTML report generation for single stock
+├── compiler.py                # Main pipeline: reads compacts → compiled.json
+├── single_stock_compiler.py   # Single stock: compiles 27 data types + flow computation
+├── single_stock_report.py     # HTML report generation (card layout + update_index)
 ├── consolidator.py            # Merges per-symbol compacts → unified compacts
-├── enricher.py                # Attaches full source data from compiled.json to AI watchlist response
+├── enricher.py                # Attaches full source data from compiled.json to AI response
 ├── html_report.py             # Generates interactive dashboard HTML from enriched JSON
 ├── dashboard_sample.html      # Material Design 3 dashboard template (design reference)
 ├── scorer.py                  # Scoring engine (inactive — commented out)
@@ -440,7 +507,14 @@ watchlist-scanner/
 │   └── broker_registry.json   # 89 broker IDs → firm names
 ├── docs/                      # API documentation and implementation plans
 ├── sessions/                  # Browser session snapshots
-├── output/                    # Generated reports + per-call JSON (YYYY-MM-DD/ subdirs)
+├── output/                    # Generated reports + per-call JSON
+│   ├── {date}/                # Raw data + compacts (~277 files per full run)
+│   ├── report/                # Dashboard JSON + HTML (watchlist_{date}.*)
+│   ├── single-stock/          # Per-stock deep dive reports
+│   │   ├── index.html         # Cross-stock dashboard
+│   │   ├── SMHL/              # One subdirectory per stock
+│   │   └── ...
+│   └── prompts/               # AI prompt snapshots (debug artifacts)
 ├── .env.example               # Environment variable template
 ├── pyproject.toml             # Project metadata
 └── README.md                  # This file
