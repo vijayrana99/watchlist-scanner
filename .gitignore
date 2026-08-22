@@ -1,11 +1,27 @@
+# Secrets & sessions — NEVER commit
 .env
 session.json
 sessions/
+
+# Generated output
 output/
 scratch/
+
+# Python
 venv/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Logs
 *.log
+
+# OS / Editor
 .DS_Store
-test_*.py
+.idea/
+.vscode/

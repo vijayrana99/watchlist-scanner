@@ -501,8 +501,6 @@ watchlist-scanner/
 ├── verifier.py                # Stage 3 AI verification pass (inactive)
 ├── output_validator.py        # Post-parse validation of AI output (inactive)
 ├── logger.py                  # Structured logging to console + nepse.log
-├── test_api.py                # Quick OpenRouter connectivity test
-├── test_api_direct.py         # Direct AsyncOpenAI test
 ├── data/
 │   └── broker_registry.json   # 89 broker IDs → firm names
 ├── docs/                      # API documentation and implementation plans
@@ -522,4 +520,8 @@ watchlist-scanner/
 
 ## Disclaimer
 
-Not financial advice. For personal use only.
+Not financial advice. For personal use only. This tool scrapes nepsealpha.com using your own account credentials — you are responsible for complying with that site's Terms of Service and for how you use the data and AI-generated analysis.
+
+## License
+
+[MIT](LICENSE)
