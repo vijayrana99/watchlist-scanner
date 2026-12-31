@@ -30,6 +30,8 @@ Directory layout:
       └── watchlist.json         <- AI output (always overwritten)
 """
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 from typing import Any
@@ -442,25 +444,104 @@ def compile_home_summary(date_str: str, force: bool = False) -> Path | None:
     return out_path
 
 
+TRADER_VOLUME_SENTIMENT_SCHEMA = [
+    "symbol",
+    "bulk_transactions", "bulk_transactions_percent",
+    "match_amount", "match_amount_percent",
+    "mkt_buy", "mkt_buy_percent",
+    "mkt_sell", "mkt_sell_percent",
+    "mkt_ratio",
+    "buy_amount", "buy_amount_percent",
+    "sell_amount", "sell_amount_percent",
+    "amount_ratio",
+    "traded_amount",
+    "total_transactions",
+    "bull_percentage",
+    "bear_percentage",
+]
+
+
+def normalize_trader_volume_sentiment(raw: Any, period: str) -> dict | None:
+    """
+    Normalizes either a raw /sastoshare/ajax/buy-sell-depth response (list of dicts)
+    or an already-compacted {schema, data} dict into the canonical columnar format.
+    """
+    if not isinstance(raw, dict) or "data" not in raw:
+        return None
+
+    data = raw.get("data")
+    if not isinstance(data, list):
+        return None
+
+    # Already normalized columnar format
+    if raw.get("schema") and (not data or isinstance(data[0], list)):
+        return raw
+
+    rows = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            bulk_t = float(item.get("bulk_trans", 0))
+            match_v = float(item.get("match_val", 0))
+            mkt_b = float(item.get("buy_mkt", 0))
+            mkt_s = float(item.get("sell_mkt", 0))
+            buy_v = float(item.get("buy_val", 0))
+            sell_v = float(item.get("sell_val", 0))
+            traded_v = float(item.get("traded_val", 0))
+            total_t = float(item.get("total_trans", 0))
+        except (ValueError, TypeError):
+            continue
+        if traded_v == 0:
+            continue
+        rows.append([
+            item.get("symbol", ""),
+            bulk_t, round(bulk_t / traded_v * 100, 1),
+            match_v, round(match_v / traded_v * 100, 1),
+            mkt_b, round(mkt_b / traded_v * 100, 1),
+            mkt_s, round(mkt_s / traded_v * 100, 1),
+            round(mkt_b / mkt_s, 2) if mkt_s else None,
+            buy_v, round(buy_v / traded_v * 100, 1),
+            sell_v, round(sell_v / traded_v * 100, 1),
+            round(buy_v / sell_v, 2) if sell_v else None,
+            traded_v,
+            int(total_t),
+            None,  # bull_percentage - formula TBD
+            None,  # bear_percentage - formula TBD
+        ])
+
+    return {
+        "schema": list(TRADER_VOLUME_SENTIMENT_SCHEMA),
+        "data": rows,
+        "period": period,
+        "_note": "All amounts in NPR. bull_percentage and bear_percentage TBD - formula pending",
+    }
+
+
 def compile_trader_volume_sentiment(date_str: str, force: bool = False) -> Path | None:
     """
     Reads trader_volume_sentiment_{1D,1W,1M,3M}.json files and writes
     trader_volume_sentiment_compact.json with all periods merged.
+    Handles both raw API dicts and pre-normalized columnar files.
     """
+    out_path = _date_dir(date_str) / "trader_volume_sentiment_compact.json"
+    if out_path.exists() and not force:
+        return out_path
+
     periods = ["1D", "1W", "1M", "3M"]
     merged = {}
     schema = None
     for tl in periods:
         raw = load_json(date_str, f"trader_volume_sentiment_{tl}.json")
-        if isinstance(raw, dict) and "data" in raw:
+        normalized = normalize_trader_volume_sentiment(raw, tl)
+        if normalized and normalized.get("data"):
             if schema is None:
-                schema = raw.get("schema", [])
-            merged[tl] = raw["data"]
+                schema = normalized.get("schema", [])
+            merged[tl] = normalized["data"]
     if not merged:
         logger.warning("[output_manager] No trader volume sentiment data to compile.")
         return None
-    compact = {"schema": schema or [], "periods": merged}
-    out_path = _date_dir(date_str) / "trader_volume_sentiment_compact.json"
+    compact = {"schema": schema or list(TRADER_VOLUME_SENTIMENT_SCHEMA), "periods": merged}
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(compact, f, ensure_ascii=False, separators=(",", ":"))
     total = sum(len(v) for v in merged.values())

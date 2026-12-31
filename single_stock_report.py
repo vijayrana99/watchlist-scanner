@@ -6,6 +6,8 @@ Reads the compiled single-stock payload + AI response and produces:
   - output/enriched/single_stock_{SYM}_{DATE}.html
 """
 
+from __future__ import annotations
+
 import json
 import re
 from pathlib import Path
@@ -52,6 +54,7 @@ def save_single_stock_html(ai_response: dict, compiled: dict, date_str: str, sym
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
 
+    update_index()
     logger.info(f"[single_stock] HTML report saved -> {path}")
     return path
 
@@ -210,38 +213,38 @@ tr:nth-child(even) td{{background:#f8fafc}}
 </div>
 
 <div class="verdict-bar">
-  <span class="verdict-tag">{vi} {html_escape(verdict)}</span>
+  <span class="verdict-tag">{vi} {html_escape(str(verdict))}</span>
   <div class="verdict-meta">
-    <span>Confidence: <strong>{html_escape(confidence)}</strong></span>
+    <span>Confidence: <strong>{html_escape(str(confidence))}</strong></span>
     <span>·</span>
-    {f'<span>Target: <strong>{ai.get("target_price","—")}</strong></span><span>·</span>' if ai.get("target_price") else ''}
-    {f'<span>Stop: <strong>{ai.get("stop_loss","—")}</strong></span><span>·</span>' if ai.get("stop_loss") else ''}
-    <span>Horizon: <strong>{html_escape(ai.get("time_horizon","—"))}</strong></span>
+    {f'<span>Target: <strong>{html_escape(str(ai.get("target_price","—")))}</strong></span><span>·</span>' if ai.get("target_price") else ''}
+    {f'<span>Stop: <strong>{html_escape(str(ai.get("stop_loss","—")))}</strong></span><span>·</span>' if ai.get("stop_loss") else ''}
+    <span>Horizon: <strong>{html_escape(str(ai.get("time_horizon","—")))}</strong></span>
   </div>
 </div>
 
-<div class="exec-summary">{html_escape(executive)}</div>
+<div class="exec-summary">{html_escape(str(executive))}</div>
 
 <div class="section">
   <h2>Key Metrics</h2>
 
   <!-- Row 1: Trader-Critical -->
   <div class="snap-grid" style="margin-bottom:6px">
-    <div class="snap-card"><div class="label">LTP</div><div class="value">{ltp if ltp else '—'}</div></div>
-    <div class="snap-card"><div class="label">Day Change</div><div class="value {'positive' if day_chg and day_chg > 0 else 'negative' if day_chg and day_chg < 0 else ''}">{f'{day_chg:+.2f}%' if day_chg else '—'}</div></div>
-    <div class="snap-card"><div class="label">Turnover</div><div class="value">{_fmt_turnover(turnover)}</div></div>
-    <div class="snap-card"><div class="label">Support</div><div class="value">{support}</div></div>
-    <div class="snap-card"><div class="label">Resistance</div><div class="value">{resistance}</div></div>
-    <div class="snap-card"><div class="label">RSI (14)</div><div class="value">{rsi if rsi else '—'}</div></div>
-    <div class="snap-card"><div class="label">MACD</div><div class="value" style="font-weight:600;font-size:1.1em;color:{'#16a34a' if macd and 'bull' in str(macd).lower() else '#dc2626' if macd and 'bear' in str(macd).lower() else '#0f172a'}">{macd if macd else '—'}</div></div>
+    <div class="snap-card"><div class="label">LTP</div><div class="value">{html_escape(str(ltp)) if ltp is not None else '—'}</div></div>
+    <div class="snap-card"><div class="label">Day Change</div><div class="value {'positive' if day_chg and day_chg > 0 else 'negative' if day_chg and day_chg < 0 else ''}">{f'{day_chg:+.2f}%' if day_chg is not None else '—'}</div></div>
+    <div class="snap-card"><div class="label">Turnover</div><div class="value">{html_escape(str(_fmt_turnover(turnover)))}</div></div>
+    <div class="snap-card"><div class="label">Support</div><div class="value">{html_escape(str(support))}</div></div>
+    <div class="snap-card"><div class="label">Resistance</div><div class="value">{html_escape(str(resistance))}</div></div>
+    <div class="snap-card"><div class="label">RSI (14)</div><div class="value">{html_escape(str(rsi)) if rsi is not None else '—'}</div></div>
+    <div class="snap-card"><div class="label">MACD</div><div class="value" style="font-weight:600;font-size:1.1em;color:{'#16a34a' if macd and 'bull' in str(macd).lower() else '#dc2626' if macd and 'bear' in str(macd).lower() else '#0f172a'}">{html_escape(str(macd)) if macd is not None else '—'}</div></div>
   </div>
 
   <!-- Row 2: Fundamental Context -->
   <div style="color:#94a3b8;font-size:0.7em;text-transform:uppercase;letter-spacing:0.5px;margin:10px 0 6px">Fundamental Context</div>
   <div class="snap-grid">
-    <div class="snap-card"><div class="label">P/E Ratio</div><div class="value">{fin.get('pe','—')}</div></div>
-    <div class="snap-card"><div class="label">EPS</div><div class="value">{fin.get('eps','—')}</div></div>
-    <div class="snap-card"><div class="label">Debt/Equity</div><div class="value">{fin.get('debt_to_equity','—')}</div></div>
+    <div class="snap-card"><div class="label">P/E Ratio</div><div class="value">{html_escape(str(fin.get('pe','—')))}</div></div>
+    <div class="snap-card"><div class="label">EPS</div><div class="value">{html_escape(str(fin.get('eps','—')))}</div></div>
+    <div class="snap-card"><div class="label">Debt/Equity</div><div class="value">{html_escape(str(fin.get('debt_to_equity','—')))}</div></div>
     <div class="snap-card"><div class="label">YoY EPS</div><div class="value {'positive' if fin.get('yoy_earnings_growth',0) and fin['yoy_earnings_growth'] > 0 else 'negative' if fin.get('yoy_earnings_growth',0) and fin['yoy_earnings_growth'] < 0 else ''}">{f'{fin["yoy_earnings_growth"]:+.2f}%' if fin.get("yoy_earnings_growth") is not None else '—'}</div></div>
   </div>
 </div>
@@ -644,7 +647,7 @@ def _fmt_field_val(val, fmt: str) -> str:
             elif abs(val) >= 1e3:
                 return f'NPR {val:,.2f}'
             return f"NPR {val}"
-        return str(val)
+        return html_escape(str(val))
     if fmt == "%":
         v = float(val)
         cls = "fv-pos" if v > 0 else ("fv-neg" if v < 0 else "fv-neu")
@@ -663,7 +666,7 @@ def _fmt_field_val(val, fmt: str) -> str:
     if fmt == "score":
         return f"{int(val)}/9"
     if fmt == "rank":
-        return str(val).upper() if isinstance(val, str) else str(val)
+        return html_escape(val.upper() if isinstance(val, str) else str(val))
     if fmt == "number":
         v = float(val)
         if v > 0:
@@ -671,7 +674,7 @@ def _fmt_field_val(val, fmt: str) -> str:
         elif v < 0:
             return f'<span class="fv-neg">{v:.2f}</span>'
         return f"{v:.2f}"
-    return str(val)
+    return html_escape(str(val))
 
 
 CARD_ICONS = {
@@ -758,13 +761,13 @@ def update_index() -> None:
         cc = {"High": "#16a34a", "Medium": "#d97706", "Low": "#dc2626"}.get(confidence, "#6b7280")
 
         rows.append(f"""<tr>
-<td style="font-weight:700">{stock_dir.name}</td>
-<td style="color:#94a3b8">{date_str}</td>
-<td style="color:{vc};font-weight:700">{verdict}</td>
-<td style="color:{cc}">{confidence}</td>
-<td style="text-align:right">{target}</td>
-<td style="text-align:right">{stop}</td>
-<td style="font-size:0.85em;color:#64748b">{horizon}</td>
+<td style="font-weight:700">{html_escape(stock_dir.name)}</td>
+<td style="color:#94a3b8">{html_escape(str(date_str))}</td>
+<td style="color:{vc};font-weight:700">{html_escape(str(verdict))}</td>
+<td style="color:{cc}">{html_escape(str(confidence))}</td>
+<td style="text-align:right">{html_escape(str(target))}</td>
+<td style="text-align:right">{html_escape(str(stop))}</td>
+<td style="font-size:0.85em;color:#64748b">{html_escape(str(horizon))}</td>
 <td style="text-align:center">{has_html} {has_json}</td>
 </tr>""")
 

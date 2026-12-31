@@ -1,12 +1,12 @@
 # NEPSE Intelligence Platform
 
-Stock market analysis system that scrapes broker flow data from [nepsealpha.com](https://nepsealpha.com) and uses AI to rank top turnover stocks by buy opportunity for the Nepal Stock Exchange (NEPSE).
+Stock market analysis system that collects NEPSE broker flow, price, and fundamental data and uses AI to rank top turnover stocks by buy opportunity for the Nepal Stock Exchange (NEPSE).
 
 ## Prerequisites
 
 - Python 3.10+
 - [Playwright](https://playwright.dev/) (Chromium)
-- A [nepsealpha.com](https://nepsealpha.com) account
+- Market data provider account credentials
 - An [OpenRouter](https://openrouter.ai) API key
 
 ## Setup
@@ -29,9 +29,9 @@ All configuration lives in `.env` (never committed). Required variables must be 
 
 | Variable | Description |
 |----------|-------------|
-| `NEPSE_EMAIL` | nepsealpha.com login email |
-| `NEPSE_PASSWORD` | nepsealpha.com password |
-| `SASTOSHARE_FSK` | SastoShare FSK token (found in browser DevTools after logging in to nepsealpha.com) |
+| `NEPSE_EMAIL` | Data provider login email |
+| `NEPSE_PASSWORD` | Data provider password |
+| `SASTOSHARE_FSK` | API FSK token (found in browser DevTools after logging in) |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 
 ### Optional
@@ -463,7 +463,7 @@ output/single-stock/
 
 ## How It Works
 
-1. **Authenticate** — Playwright logs into nepsealpha.com, captures the FSK token, and handles Cloudflare Turnstile challenges.
+1. **Authenticate** — Playwright logs into the data source, captures the FSK token, and handles Cloudflare Turnstile challenges.
 2. **Fetch global** — Fetches all global steps concurrently (semaphore-limited to `CONCURRENCY_LIMIT`).
 3. **Fetch per-stock** — Auto-selects top turnover stocks (or uses `--symbols`), then fetches per-stock deep data concurrently.
 4. **Compact** — Each API response is immediately compiled to a columnar format (`{schema, columns, data}`), reducing size by 70-90%.
@@ -520,7 +520,7 @@ watchlist-scanner/
 
 ## Disclaimer
 
-Not financial advice. For personal use only. This tool scrapes nepsealpha.com using your own account credentials — you are responsible for complying with that site's Terms of Service and for how you use the data and AI-generated analysis.
+Not financial advice. For personal use only. You are responsible for complying with your data provider's Terms of Service and for how you use the data and AI-generated analysis.
 
 ## License
 

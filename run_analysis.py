@@ -541,132 +541,139 @@ async def main():
 
         # Global context: fetch once, reuse for all symbols
         global_fetched = False
+        playwright = None
+        browser = None
+        page = None
 
-        for sym_idx, symbol in enumerate(symbols, 1):
-            logger.info("=" * 60)
-            logger.info(f"Single Stock Deep Dive [{sym_idx}/{len(symbols)}]: {symbol}")
-            logger.info(f"Date: {date_str}")
-            logger.info("=" * 60)
+        try:
+            for sym_idx, symbol in enumerate(symbols, 1):
+                logger.info("=" * 60)
+                logger.info(f"Single Stock Deep Dive [{sym_idx}/{len(symbols)}]: {symbol}")
+                logger.info(f"Date: {date_str}")
+                logger.info("=" * 60)
 
-            stock_dir = single_dir / symbol
-            stock_dir.mkdir(parents=True, exist_ok=True)
-            compiled_path = f"{symbol}_{date_str}_compiled.json"
-            cached_compiled_path = stock_dir / compiled_path
+                stock_dir = single_dir / symbol
+                stock_dir.mkdir(parents=True, exist_ok=True)
+                compiled_path = f"{symbol}_{date_str}_compiled.json"
+                cached_compiled_path = stock_dir / compiled_path
 
-            # From-compiled: skip fetch + compile, load cached payload, send to AI
-            if args.from_compiled:
-                logger.info("[1/3] Loading cached compiled payload...")
-                if cached_compiled_path.exists():
-                    with open(cached_compiled_path) as f:
-                        compiled = json.load(f)
-                else:
-                    logger.error(f"compiled payload not found: {cached_compiled_path}")
-                    logger.error("Run without --from-compiled first to generate it.")
+                # From-compiled: skip fetch + compile, load cached payload, send to AI
+                if args.from_compiled:
+                    logger.info("[1/3] Loading cached compiled payload...")
+                    if cached_compiled_path.exists():
+                        with open(cached_compiled_path) as f:
+                            compiled = json.load(f)
+                    else:
+                        logger.error(f"compiled payload not found: {cached_compiled_path}")
+                        logger.error("Run without --from-compiled first to generate it.")
+                        continue
+                    logger.info("[2/3] Calling AI...")
+                    pk = compiled["market_data"]
+                    user_message = json.dumps(pk, ensure_ascii=False, default=str)
+                    model = config.SINGLE_STOCK_MODEL
+                    try:
+                        ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
+                    except Exception as e:
+                        logger.error(f"  AI call failed: {e}")
+                        ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
+                    logger.info("[3/3] Saving reports...")
+                    single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+                    single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
+                    logger.success(f"{symbol}: {ai_response.get('verdict', 'N/A')} ({ai_response.get('confidence', 'N/A')})")
                     continue
-                logger.info("[2/3] Calling AI...")
+
+                # Step 1: Check cache
+                logger.info("[1/5] Checking cache...")
+                status = single_stock_compiler.check_stock_data(date_str, symbol)
+                available = sum(1 for v in status.values() if v["exists"])
+                total = len(status)
+
+                # Compile-only: skip fetch and AI, just compile from cache
+                if args.compile_only:
+                    logger.info(f"[2/5] Compile-only mode (skip fetch, no AI)...")
+                    compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+                    with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                        json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+                    logger.success(f"Compile-only. Payload saved -> {cached_compiled_path}")
+                    continue
+
+                # Step 2: Fetch missing data if needed
+                per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
+                                  "bh_month", "bh_3m", "bh_changes", "price_summary",
+                                  "price_perf", "stock_financials", "fin_menu", "dividend"}
+                per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
+                missing_count = total - available
+
+                if per_stock_missing or args.force:
+                    if not global_fetched:
+                        logger.info(f"[2/5] Per-stock data missing or --force. Launching browser...")
+                        playwright, browser, page = await _create_authenticated_request_context()
+                        fetcher.set_browser_page(page)
+                        # Fetch global context once for all symbols
+                        await single_stock_compiler.fetch_global_context(page, date_str, force=args.force)
+                        global_fetched = True
+                    else:
+                        logger.info(f"[2/5] Fetching per-stock data for {symbol}...")
+
+                    await single_stock_compiler.fetch_for_stock(page, date_str, symbol, force=args.force)
+                else:
+                    logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
+
+                # Step 3: Compile payload (or load cached)
+                cached_compiled = None
+                if not args.force and cached_compiled_path.exists():
+                    with open(cached_compiled_path) as f:
+                        cached_compiled = json.load(f)
+
+                if cached_compiled and not args.force:
+                    logger.info("[3/5] Loading cached compiled payload...")
+                    compiled = cached_compiled
+                else:
+                    logger.info("[3/5] Compiling payload...")
+                    compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
+                    with open(cached_compiled_path, "w", encoding="utf-8") as f:
+                        json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
+                    logger.info(f"  Saved -> {cached_compiled_path}")
+
+                data_summary = compiled["meta"]["data_summary"]
+                if data_summary["missing_list"]:
+                    logger.warning(f"  Missing: {', '.join(data_summary['missing_list'][:8])}")
+                    if len(data_summary["missing_list"]) > 8:
+                        logger.warning(f"  ... and {len(data_summary['missing_list']) - 8} more")
+
+                # Step 4: Send to AI with single stock model
+                logger.info("[4/5] Calling AI...")
                 pk = compiled["market_data"]
                 user_message = json.dumps(pk, ensure_ascii=False, default=str)
                 model = config.SINGLE_STOCK_MODEL
+                logger.info(f"  Model: {model} | {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
+
                 try:
                     ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
                 except Exception as e:
                     logger.error(f"  AI call failed: {e}")
                     ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
-                logger.info("[3/3] Saving reports...")
-                single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
-                single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
-                logger.success(f"{symbol}: {ai_response.get('verdict', 'N/A')} ({ai_response.get('confidence', 'N/A')})")
-                continue
 
-            # Step 1: Check cache
-            logger.info("[1/5] Checking cache...")
-            status = single_stock_compiler.check_stock_data(date_str, symbol)
-            available = sum(1 for v in status.values() if v["exists"])
-            total = len(status)
+                # Step 5: Save reports
+                logger.info("[5/5] Saving reports...")
+                json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
+                html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
 
-            # Compile-only: skip fetch and AI, just compile from cache
-            if args.compile_only:
-                logger.info(f"[2/5] Compile-only mode (skip fetch, no AI)...")
-                compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
-                with open(cached_compiled_path, "w", encoding="utf-8") as f:
-                    json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
-                logger.success(f"Compile-only. Payload saved -> {cached_compiled_path}")
-                continue
-
-            # Step 2: Fetch missing data if needed
-            per_stock_keys = {"fundamentals", "inertia", "bh_today", "bh_week",
-                              "bh_month", "bh_3m", "bh_changes", "price_summary",
-                              "price_perf", "stock_financials", "fin_menu", "dividend"}
-            per_stock_missing = any(not status.get(k, {}).get("exists") for k in per_stock_keys)
-            missing_count = total - available
-
-            if per_stock_missing or args.force:
-                if not global_fetched:
-                    logger.info(f"[2/5] Per-stock data missing or --force. Launching browser...")
-                    playwright, browser, page = await _create_authenticated_request_context()
-                    fetcher.set_browser_page(page)
-                    # Fetch global context once for all symbols
-                    await single_stock_compiler.fetch_global_context(page, date_str, force=args.force)
-                    global_fetched = True
-                else:
-                    logger.info(f"[2/5] Fetching per-stock data for {symbol}...")
-
-                await single_stock_compiler.fetch_for_stock(page, date_str, symbol, force=args.force)
-            else:
-                logger.info(f"[2/5] Data: {available}/{total} — per-stock cached, {missing_count} global files missing (skipped, not needed)")
-
-            # Step 3: Compile payload (or load cached)
-            cached_compiled = None
-            if not args.force and cached_compiled_path.exists():
-                with open(cached_compiled_path) as f:
-                    cached_compiled = json.load(f)
-
-            if cached_compiled and not args.force:
-                logger.info("[3/5] Loading cached compiled payload...")
-                compiled = cached_compiled
-            else:
-                logger.info("[3/5] Compiling payload...")
-                compiled = single_stock_compiler.compile_single_stock(date_str, symbol)
-                with open(cached_compiled_path, "w", encoding="utf-8") as f:
-                    json.dump(compiled, f, ensure_ascii=False, separators=(",", ":"))
-                logger.info(f"  Saved -> {cached_compiled_path}")
-
-            data_summary = compiled["meta"]["data_summary"]
-            if data_summary["missing_list"]:
-                logger.warning(f"  Missing: {', '.join(data_summary['missing_list'][:8])}")
-                if len(data_summary["missing_list"]) > 8:
-                    logger.warning(f"  ... and {len(data_summary['missing_list']) - 8} more")
-
-            # Step 4: Send to AI with single stock model
-            logger.info("[4/5] Calling AI...")
-            pk = compiled["market_data"]
-            user_message = json.dumps(pk, ensure_ascii=False, default=str)
-            model = config.SINGLE_STOCK_MODEL
-            logger.info(f"  Model: {model} | {len(SINGLE_STOCK_SYSTEM_PROMPT)} sys chars, {len(user_message)} user chars")
-
-            try:
-                ai_response = await ai_client.call_ai(SINGLE_STOCK_SYSTEM_PROMPT, user_message, date_str=date_str, model=model)
-            except Exception as e:
-                logger.error(f"  AI call failed: {e}")
-                ai_response = {"verdict": "ERROR", "confidence": "Low", "executive_summary": f"AI call failed: {e}", "deep_dive_report": ""}
-
-            # Step 5: Save reports
-            logger.info("[5/5] Saving reports...")
-            json_path = single_stock_report.save_single_stock_json(compiled, ai_response, date_str, symbol)
-            html_path = single_stock_report.save_single_stock_html(ai_response, compiled, date_str, symbol)
-
-            verdict = ai_response.get("verdict", "N/A")
-            confidence = ai_response.get("confidence", "N/A")
-            executive = ai_response.get("executive_summary", "")
-            logger.success(f"{symbol}: {verdict} ({confidence})")
-            if executive:
-                logger.info(f"  Summary: {executive[:160]}...")
-
-        if global_fetched:
-            await fetcher.close_request_context()
-            await browser.close()
-            await playwright.stop()
-            logger.success("Browser closed.")
+                verdict = ai_response.get("verdict", "N/A")
+                confidence = ai_response.get("confidence", "N/A")
+                executive = ai_response.get("executive_summary", "")
+                logger.success(f"{symbol}: {verdict} ({confidence})")
+                if executive:
+                    logger.info(f"  Summary: {executive[:160]}...")
+        finally:
+            if browser is not None or playwright is not None:
+                fetcher.set_browser_page(None)
+                await fetcher.close_request_context()
+                if browser is not None and browser.is_connected():
+                    await browser.close()
+                if playwright is not None:
+                    await playwright.stop()
+                logger.success("Browser closed.")
 
         logger.success(f"Batch complete: {len(symbols)} stock(s) analyzed.")
         sys.exit(0)
@@ -683,419 +690,397 @@ async def main():
         playwright, browser, page = await _create_authenticated_request_context()
         fetcher.set_browser_page(page)
 
-        # --- Tier 1: Global independent APIs (concurrent via httpx) ---
-        tier1_steps = steps_to_run & GLOBAL_STEPS
-        tier1 = {}
-        if tier1_steps:
-            logger.info(f"Tier-1: fetching {sorted(tier1_steps)} ({config.CONCURRENCY_LIMIT} concurrent)...")
-            tier1 = await fetcher.fetch_all_global(tier1_steps)
-            output_manager.save_batch(tier1, date_str, force=args.force)
-            if "looser-gainer" in steps_to_run:
-                output_manager.compile_gainer_loser(date_str, force=args.force)
-            if "nepse-index" in steps_to_run:
-                output_manager.compile_nepse_index(date_str, force=args.force)
-            if "home-summary" in steps_to_run:
-                output_manager.compile_home_summary(date_str, force=args.force)
-            # if "dividend-history" in steps_to_run:  # removed — not needed for short-term analysis
-            #     output_manager.compile_dividend_history(date_str, force=args.force)
-            if "promoter-lock" in steps_to_run:
-                output_manager.compile_promoter_lock(date_str, force=args.force)
-            if "top-accumulation" in steps_to_run:
-                output_manager.compile_top_accumulation(date_str, force=args.force)
-            logger.success(f"Tier-1 complete: {len(tier1)} results.")
+        try:
+                # --- Tier 1: Global independent APIs (concurrent via browser) ---
+            tier1_steps = steps_to_run & GLOBAL_STEPS
+            tier1 = {}
+            if tier1_steps:
+                logger.info(f"Tier-1: fetching {sorted(tier1_steps)} ({config.CONCURRENCY_LIMIT} concurrent)...")
+                tier1 = await fetcher.fetch_all_global(tier1_steps)
+                output_manager.save_batch(tier1, date_str, force=args.force)
+                if "looser-gainer" in steps_to_run:
+                    output_manager.compile_gainer_loser(date_str, force=args.force)
+                if "nepse-index" in steps_to_run:
+                    output_manager.compile_nepse_index(date_str, force=args.force)
+                if "home-summary" in steps_to_run:
+                    output_manager.compile_home_summary(date_str, force=args.force)
+                # if "dividend-history" in steps_to_run:  # removed — not needed for short-term analysis
+                #     output_manager.compile_dividend_history(date_str, force=args.force)
+                if "promoter-lock" in steps_to_run:
+                    output_manager.compile_promoter_lock(date_str, force=args.force)
+                if "top-accumulation" in steps_to_run:
+                    output_manager.compile_top_accumulation(date_str, force=args.force)
+                logger.success(f"Tier-1 complete: {len(tier1)} results.")
 
-        # --- Trader volume sentiment (always fetched, not a step) ---
-        for tl in ("1D", "1W", "1M", "3M"):
-            fname = f"trader_volume_sentiment_{tl}.json"
-            if args.force or not (output_manager._date_dir(date_str) / fname).exists():
-                try:
-                    data = await fetcher.fetch_trader_volume_sentiment(tl)
-                    if isinstance(data, dict) and "data" in data:
-                        output_manager.save_json(data, date_str, fname, force=True)
-                        logger.info(f"Trader volume sentiment {tl} -> saved")
-                except Exception as e:
-                    logger.warning(f"Trader volume sentiment {tl} failed: {e}")
-                await fetcher.human_delay(1.6, 3.0)
-        output_manager.compile_trader_volume_sentiment(date_str, force=True)
-        logger.info(f"Trader volume sentiment compact saved.")
+            # --- Trader volume sentiment (always fetched, not a step) ---
+            for tl in ("1D", "1W", "1M", "3M"):
+                fname = f"trader_volume_sentiment_{tl}.json"
+                if args.force or not (output_manager._date_dir(date_str) / fname).exists():
+                    try:
+                        data = await fetcher.fetch_trader_volume_sentiment(tl)
+                        compact = output_manager.normalize_trader_volume_sentiment(data, tl)
+                        if compact is not None:
+                            output_manager.save_json(compact, date_str, fname, force=True)
+                            logger.info(f"Trader volume sentiment {tl} -> saved ({len(compact['data'])} symbols)")
+                    except Exception as e:
+                        logger.warning(f"Trader volume sentiment {tl} failed: {e}")
+                    await fetcher.human_delay(1.6, 3.0)
+            output_manager.compile_trader_volume_sentiment(date_str, force=True)
+            logger.info("Trader volume sentiment compact saved.")
 
-        # --- Sector growth fetch ---
-        if "sector-growth" in steps_to_run:
-            sectors = args.symbols if args.symbols else config.KNOWN_SECTORS
-            for sector in sectors:
-                try:
-                    data = await fetcher.fetch_sector_growth(sector)
-                    output_manager.save_json(data, date_str, f"sector_growth__{sector}.json", force=args.force)
-                    output_manager.compile_sector_growth(date_str, sector, force=args.force)
-                    logger.success(f"Sector growth: {sector} ({len(data)} records)")
-                except Exception as e:
-                    logger.error(f"Failed to fetch sector growth for {sector}: {e}")
+            # --- Sector growth fetch ---
+            if "sector-growth" in steps_to_run:
+                sectors = args.symbols if args.symbols else config.KNOWN_SECTORS
+                for sector in sectors:
+                    try:
+                        data = await fetcher.fetch_sector_growth(sector)
+                        output_manager.save_json(data, date_str, f"sector_growth__{sector}.json", force=args.force)
+                        output_manager.compile_sector_growth(date_str, sector, force=args.force)
+                        logger.success(f"Sector growth: {sector} ({len(data)} records)")
+                    except Exception as e:
+                        logger.error(f"Failed to fetch sector growth for {sector}: {e}")
 
-        # --- Tier 2: Broker picks (concurrent via httpx) ---
-        tier2 = {}
-        if "broker-picks" in steps_to_run:
-            accum_today = tier1.get("top_accumulation__today")
-            if not accum_today:
-                accum_today = output_manager.load_json(date_str, "top_accumulation__today.json") or {}
-            broker_ids_for_picks = list(accum_today.keys())
-            if broker_ids_for_picks:
-                logger.info(f"Tier-2: broker picks for {len(broker_ids_for_picks)} brokers...")
-                tier2 = await fetcher.fetch_all_broker_picks(broker_ids_for_picks, steps_to_run)
-                output_manager.save_batch(tier2, date_str, force=args.force)
-                output_manager.compile_broker_picks(date_str, force=args.force)
-                logger.success(f"Tier-2 complete: {len(tier2)} results.")
-            else:
-                logger.warning("Tier-2: no broker IDs from accumulation. Skipping broker-picks.")
+            # --- Tier 2: Broker picks (concurrent via httpx) ---
+            tier2 = {}
+            if "broker-picks" in steps_to_run:
+                accum_today = tier1.get("top_accumulation__today")
+                if not accum_today:
+                    accum_today = output_manager.load_json(date_str, "top_accumulation__today.json") or {}
+                broker_ids_for_picks = list(accum_today.keys())
+                if broker_ids_for_picks:
+                    logger.info(f"Tier-2: broker picks for {len(broker_ids_for_picks)} brokers...")
+                    tier2 = await fetcher.fetch_all_broker_picks(broker_ids_for_picks, steps_to_run)
+                    output_manager.save_batch(tier2, date_str, force=args.force)
+                    output_manager.compile_broker_picks(date_str, force=args.force)
+                    logger.success(f"Tier-2 complete: {len(tier2)} results.")
+                else:
+                    logger.warning("Tier-2: no broker IDs from accumulation. Skipping broker-picks.")
 
-        # Assemble raw_data for scoring
-        raw_data = _assemble_raw_data(tier1, tier2)
-        market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)
+            # Assemble raw_data for scoring
+            raw_data = _assemble_raw_data(tier1, tier2)
+            market_summary_by_symbol = _build_market_summary_by_symbol(raw_data)
 
-        # --- Scoring REMOVED — using top turnover stocks instead ---
-        # accum_today = raw_data["top_accumulation"].get("today", {})
-        # accum_1w = raw_data["top_accumulation"].get("1_week", {})
-        # accum_2w = raw_data["top_accumulation"].get("2_week", {})
-        # dist_today = raw_data["top_distribution"].get("today", {})
-        # dist_1w = raw_data["top_distribution"].get("1_week", {})
-        # dist_2w = raw_data["top_distribution"].get("2_week", {})
-        #
-        # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
-        # supply_events_by_symbol = _build_supply_events(
-        #     raw_data.get("dividend_history", []),
-        #     raw_data.get("promoter_lock", []),
-        #     date_str,
-        # )
-        # upper_circuits = set()
-        # for item in (raw_data.get("top_gainers") or []):
-        #     sym = None; pct = 0
-        #     if isinstance(item, dict):
-        #         sym = item.get("symbol", "")
-        #         pct = (item.get("todayprice") or {}).get("percent_change", 0)
-        #     elif isinstance(item, list) and len(item) >= 5:
-        #         sym = str(item[0]) if item[0] else ""
-        #         pct = item[4]
-        #     try:
-        #         if sym and float(pct) >= 9.9:
-        #             upper_circuits.add(sym)
-        #     except (ValueError, TypeError):
-        #         pass
-        #
-        # init_buy = scorer.score_buy_candidates(
-        #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-        #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-        #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-        #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
-        # )
-        # init_sell = scorer.score_sell_candidates(
-        #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-        #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-        #     market_summary=market_summary_by_symbol, history={},
-        #     supply_events=supply_events_by_symbol,
-        # )
-        # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
-        #
-        # history_by_symbol = history.compute_signal_history(
-        #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
-        # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
-        #
-        # logger.debug("Final scoring with history...")
-        # buy_scores = scorer.score_buy_candidates(
-        #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
-        #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
-        #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
-        #     history=history_by_symbol, supply_events=supply_events_by_symbol,
-        #     upper_circuits=upper_circuits,
-        # )
-        # sell_scores = scorer.score_sell_candidates(
-        #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
-        #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
-        #     market_summary=market_summary_by_symbol, history=history_by_symbol,
-        #     supply_events=supply_events_by_symbol,
-        # )
-        # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
+            # --- Scoring REMOVED — using top turnover stocks instead ---
+            # accum_today = raw_data["top_accumulation"].get("today", {})
+            # accum_1w = raw_data["top_accumulation"].get("1_week", {})
+            # accum_2w = raw_data["top_accumulation"].get("2_week", {})
+            # dist_today = raw_data["top_distribution"].get("today", {})
+            # dist_1w = raw_data["top_distribution"].get("1_week", {})
+            # dist_2w = raw_data["top_distribution"].get("2_week", {})
+            #
+            # past_sessions = session_store.load_latest_sessions(config.HISTORY_SESSIONS)
+            # supply_events_by_symbol = _build_supply_events(
+            #     raw_data.get("dividend_history", []),
+            #     raw_data.get("promoter_lock", []),
+            #     date_str,
+            # )
+            # upper_circuits = set()
+            # for item in (raw_data.get("top_gainers") or []):
+            #     sym = None; pct = 0
+            #     if isinstance(item, dict):
+            #         sym = item.get("symbol", "")
+            #         pct = (item.get("todayprice") or {}).get("percent_change", 0)
+            #     elif isinstance(item, list) and len(item) >= 5:
+            #         sym = str(item[0]) if item[0] else ""
+            #         pct = item[4]
+            #     try:
+            #         if sym and float(pct) >= 9.9:
+            #             upper_circuits.add(sym)
+            #     except (ValueError, TypeError):
+            #         pass
+            #
+            # init_buy = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history={}, supply_events=supply_events_by_symbol, upper_circuits=upper_circuits,
+            # )
+            # init_sell = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history={},
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # init_buy_top, init_sell_top, _ = scorer.select_candidates(init_buy, init_sell)
+            #
+            # history_by_symbol = history.compute_signal_history(
+            #     [s.symbol for s in init_buy_top], [s.symbol for s in init_sell_top], past_sessions)
+            # broker_flips = history.detect_broker_flips(accum_today, dist_today, past_sessions)
+            #
+            # logger.debug("Final scoring with history...")
+            # buy_scores = scorer.score_buy_candidates(
+            #     accum_today=accum_today, accum_1w=accum_1w, accum_2w=accum_2w,
+            #     dist_today=dist_today, top_volume_symbols=top_volume_symbols,
+            #     top_gainer_symbols=top_gainer_symbols, market_summary=market_summary_by_symbol,
+            #     history=history_by_symbol, supply_events=supply_events_by_symbol,
+            #     upper_circuits=upper_circuits,
+            # )
+            # sell_scores = scorer.score_sell_candidates(
+            #     dist_today=dist_today, dist_1w=dist_1w, dist_2w=dist_2w,
+            #     accum_today=accum_today, top_loser_symbols=top_loser_symbols,
+            #     market_summary=market_summary_by_symbol, history=history_by_symbol,
+            #     supply_events=supply_events_by_symbol,
+            # )
+            # buy_candidates, sell_candidates, caution_symbols = scorer.select_candidates(buy_scores, sell_scores)
 
-        # --- Populate holding_symbols from top turnover stocks ---
-        # (Previously used buy_candidates by scorer score — commented out for now)
-        # for score in buy_candidates:
-        #     if score.symbol not in holding_symbols:
-        #         holding_symbols.append(score.symbol)
-        #     if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
-        #         break
-        tv_raw = raw_data.get("top_volume")
-        if isinstance(tv_raw, dict):
-            # compact format: extract symbols from data array (col 0 = symbol)
-            for row in (tv_raw.get("data") or []):
-                if isinstance(row, list) and row and row[0] not in holding_symbols:
-                    holding_symbols.append(row[0])
-                if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
-                    break
-        elif isinstance(tv_raw, list):
-            # legacy dict format: sort by turnover descending
-            tv_sorted = sorted(
-                (item for item in tv_raw if isinstance(item, dict) and item.get("turn_over_sum")),
-                key=lambda x: x["turn_over_sum"],
-                reverse=True,
-            )
-            for item in tv_sorted:
-                sym = item.get("symbol")
-                if sym and sym not in holding_symbols:
-                    holding_symbols.append(sym)
-                if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
-                    break
+            # --- Populate holding_symbols from top turnover stocks ---
+            # (Previously used buy_candidates by scorer score — commented out for now)
+            # for score in buy_candidates:
+            #     if score.symbol not in holding_symbols:
+            #         holding_symbols.append(score.symbol)
+            #     if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+            #         break
+            tv_raw = raw_data.get("top_volume")
+            if isinstance(tv_raw, dict):
+                # compact format: extract symbols from data array (col 0 = symbol)
+                for row in (tv_raw.get("data") or []):
+                    if isinstance(row, list) and row and row[0] not in holding_symbols:
+                        holding_symbols.append(row[0])
+                    if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+                        break
+            elif isinstance(tv_raw, list):
+                # legacy dict format: sort by turnover descending
+                tv_sorted = sorted(
+                    (item for item in tv_raw if isinstance(item, dict) and item.get("turn_over_sum")),
+                    key=lambda x: x["turn_over_sum"],
+                    reverse=True,
+                )
+                for item in tv_sorted:
+                    sym = item.get("symbol")
+                    if sym and sym not in holding_symbols:
+                        holding_symbols.append(sym)
+                    if len(holding_symbols) >= config.BROKER_HOLDINGS_MAX_SYMBOLS:
+                        break
 
-        # Build buy candidates from top turnover (scorer bypass)
-        buy_candidates = [StockCandidate(symbol=sym) for sym in holding_symbols]
-        sell_candidates = []
-        caution_symbols = []
-        broker_flips = []
+            # Build buy candidates from top turnover (scorer bypass)
+            buy_candidates = [StockCandidate(symbol=sym) for sym in holding_symbols]
+            sell_candidates = []
+            caution_symbols = []
+            broker_flips = []
 
-        watchlist_symbols = set(holding_symbols)
-        if args.symbols:
-            watchlist_symbols = set(args.symbols)
-        fund_symbols = args.symbols if args.symbols else list(watchlist_symbols)
+            watchlist_symbols = set(holding_symbols)
+            if args.symbols:
+                watchlist_symbols = set(args.symbols)
+            fund_symbols = args.symbols if args.symbols else list(watchlist_symbols)
 
-        # Also populate holding_symbols from CLI if no scoring candidates available
-        if args.symbols and not holding_symbols:
-            holding_symbols = args.symbols[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
+            # Also populate holding_symbols from CLI if no scoring candidates available
+            if args.symbols and not holding_symbols:
+                holding_symbols = args.symbols[:config.BROKER_HOLDINGS_MAX_SYMBOLS]
 
-        # --- Per-symbol: fundamentals navigation (browser, sequential) ---
-        per_stock_needed = steps_to_run & PER_STOCK_STEPS
-        if "fundamentals" in per_stock_needed and fund_symbols:
-            logger.debug("Fetching stock fundamentals for watchlist symbols...")
-            for i, sym in enumerate(fund_symbols):
-                if i > 0:
-                    await fetcher.human_delay(6.0, 12.0)  # delay to avoid rate-limiting
-                try:
-                    await page.goto(
-                        config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
-                        wait_until="domcontentloaded", timeout=30000)
-                    await login.wait_for_cloudflare(page, timeout_ms=15000)
-                    await asyncio.sleep(2)
-                    if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
-                        # Navigate to safe page to clear CF state, then retry
-                        await page.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=15000)
-                        await login.wait_for_cloudflare(page, timeout_ms=30000)
-                        await asyncio.sleep(6)
+            # --- Per-symbol: fundamentals navigation (browser, sequential) ---
+            per_stock_needed = steps_to_run & PER_STOCK_STEPS
+            if "fundamentals" in per_stock_needed and fund_symbols:
+                logger.debug("Fetching stock fundamentals for watchlist symbols...")
+                for i, sym in enumerate(fund_symbols):
+                    if i > 0:
+                        await fetcher.human_delay(6.0, 12.0)  # delay to avoid rate-limiting
+                    try:
                         await page.goto(
                             config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
                             wait_until="domcontentloaded", timeout=30000)
                         await login.wait_for_cloudflare(page, timeout_ms=15000)
+                        await asyncio.sleep(2)
                         if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
-                            logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
-                            continue
-                    await fetcher.human_delay(2.0, 5.0)
-                    fund_data = await fetcher.fetch_stock_fundamentals(sym)
-                    output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
+                            # Navigate to safe page to clear CF state, then retry
+                            await page.goto(config.BASE_API_URL, wait_until="domcontentloaded", timeout=15000)
+                            await login.wait_for_cloudflare(page, timeout_ms=30000)
+                            await asyncio.sleep(6)
+                            await page.goto(
+                                config.BASE_API_URL + f"/sastoshare/tearsheet/{sym}",
+                                wait_until="domcontentloaded", timeout=30000)
+                            await login.wait_for_cloudflare(page, timeout_ms=15000)
+                            if not await login.verify_page_loaded(page, expected_path_fragment=f"/tearsheet/{sym}"):
+                                logger.warning(f"Tearsheet page did not load for {sym} -- skipping")
+                                continue
+                        await fetcher.human_delay(2.0, 5.0)
+                        fund_data = await fetcher.fetch_stock_fundamentals(sym)
+                        output_manager.save_json(fund_data, date_str, f"stock_fundamentals__{sym}.json", force=args.force)
 
-                    # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
-                    inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
-                    output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
+                        # Inertia tearsheet for financial fields (EPS, PE, BV, ROE, Market Cap)
+                        inertia_data = await fetcher.fetch_tearsheet_inertia(sym)
+                        output_manager.save_json(inertia_data, date_str, f"tearsheet_inertia__{sym}.json", force=args.force)
 
-                    if fund_data or inertia_data:
-                        fd = fund_data or {}
-                        idata = inertia_data or {}
-                        fin = {}
-                        for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
-                                  "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
-                                  "all_time_high", "all_time_low"):
-                            v = fd.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        for k in ("eps", "pe", "book_value", "roe", "market_cap"):
-                            v = idata.get(k) or fd.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
-                            v = idata.get(k)
-                            if v is not None:
-                                fin[k] = v
-                        financials_by_symbol[sym] = fin
-                        w52_source = fd if fd.get("week_52_high") is not None else {}
-                        if w52_source.get("week_52_high") is not None:
-                            ltp_v = w52_source.get("last_traded_price")
-                            dist_pct = None
-                            if ltp_v and w52_source["week_52_high"]:
-                                try:
-                                    dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
-                                except (ValueError, ZeroDivisionError, TypeError):
-                                    pass
-                            week_52_high_low[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
-                        sector = fd.get("sector") or idata.get("sector")
-                        if sector:
-                            sector_by_symbol[sym] = sector
-                except Exception as e:
-                    logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
-                    # Abort any pending navigation to prevent cascading failures
-                    try:
-                        await page.evaluate("() => window.stop()")
-                    except Exception:
-                        pass
+                        if fund_data or inertia_data:
+                            fd = fund_data or {}
+                            idata = inertia_data or {}
+                            fin = {}
+                            for k in ("alpha_annualized", "beta_3_month", "sharpe_ratio",
+                                      "value_at_risk_95_percent", "volatility_50_day", "yield_1_year",
+                                      "all_time_high", "all_time_low"):
+                                v = fd.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            for k in ("eps", "pe", "book_value", "roe", "market_cap"):
+                                v = idata.get(k) or fd.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            for k in ("pb", "net_profit", "qoq_growth", "yoy_growth", "fiscal_year"):
+                                v = idata.get(k)
+                                if v is not None:
+                                    fin[k] = v
+                            financials_by_symbol[sym] = fin
+                            w52_source = fd if fd.get("week_52_high") is not None else {}
+                            if w52_source.get("week_52_high") is not None:
+                                ltp_v = w52_source.get("last_traded_price")
+                                dist_pct = None
+                                if ltp_v and w52_source["week_52_high"]:
+                                    try:
+                                        dist_pct = round((float(w52_source["week_52_high"]) - float(ltp_v)) / float(w52_source["week_52_high"]) * 100, 2)
+                                    except (ValueError, ZeroDivisionError, TypeError):
+                                        pass
+                                week_52_high_low[sym] = {"high": w52_source["week_52_high"], "low": w52_source.get("week_52_low"), "dist_high_pct": dist_pct}
+                            sector = fd.get("sector") or idata.get("sector")
+                            if sector:
+                                sector_by_symbol[sym] = sector
+                    except Exception as e:
+                        logger.warning(f"Failed to fetch fundamentals for {sym}: {e}")
+                        # Abort any pending navigation to prevent cascading failures
+                        try:
+                            await page.evaluate("() => window.stop()")
+                        except Exception:
+                            pass
 
-            # --- Per-symbol: broker holdings navigation (browser, sequential) ---
-        if "broker-holdings" in per_stock_needed and holding_symbols:
-            logger.debug(f"Fetching broker holdings for {len(holding_symbols)} symbol(s)...")
-            try:
-                await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
-                await login.wait_for_cloudflare(page, timeout_ms=15000)
-            except Exception as e:
-                logger.warning(f"Could not open broker holding page: {e}")
-            broker_holdings = {}
-            consecutive_all_422 = 0
-            for symbol in holding_symbols:
+                # --- Per-symbol: broker holdings navigation (browser, sequential) ---
+            if "broker-holdings" in per_stock_needed and holding_symbols:
+                logger.debug(f"Fetching broker holdings for {len(holding_symbols)} symbol(s)...")
                 try:
                     await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
                     await login.wait_for_cloudflare(page, timeout_ms=15000)
-                    await fetcher.human_delay(4.0, 10.0)
                 except Exception as e:
-                    logger.warning(f"Failed to navigate for {symbol}: {e}")
+                    logger.warning(f"Could not open broker holding page: {e}")
+                broker_holdings = {}
+                consecutive_all_422 = 0
+                for symbol in holding_symbols:
                     try:
-                        await page.evaluate("() => window.stop()")
-                    except Exception:
-                        pass
-                broker_holdings[symbol] = {}
-                ranges_with_422 = 0
-                ranges_total = len(config.BROKER_HOLDING_RANGES)
-                for j, date_range in enumerate(config.BROKER_HOLDING_RANGES):
-                    if j > 0:
-                        await asyncio.sleep(1.0)  # gentle gap between range queries
-                    if date_range == "1_year":
-                        await asyncio.sleep(60)  # 1-year data is large — let server breathe
-                    elif date_range == "3_month":
-                        await fetcher.human_delay(3.0, 6.0)  # extra pacing for heavy ranges
-                    try:
-                        broker_holdings[symbol][date_range] = await fetcher.fetch_broker_holdings(symbol, date_range)
-                    except RuntimeError as e:
-                        if "HTTP 422" in str(e):
-                            ranges_with_422 += 1
-                            broker_holdings[symbol][date_range] = {"floor_sheet": [], "ltp": None}
-                            logger.warning(f"Broker holdings 422 for {symbol}/{date_range} — API unprocessable, skipping this range")
-                        else:
+                        await page.goto(config.BASE_API_URL + "/sastoshare/floorsheet/broker-holding", wait_until="domcontentloaded")
+                        await login.wait_for_cloudflare(page, timeout_ms=15000)
+                        await fetcher.human_delay(4.0, 10.0)
+                    except Exception as e:
+                        logger.warning(f"Failed to navigate for {symbol}: {e}")
+                        try:
+                            await page.evaluate("() => window.stop()")
+                        except Exception:
+                            pass
+                    broker_holdings[symbol] = {}
+                    ranges_with_422 = 0
+                    ranges_total = len(config.BROKER_HOLDING_RANGES)
+                    for j, date_range in enumerate(config.BROKER_HOLDING_RANGES):
+                        if j > 0:
+                            await asyncio.sleep(1.0)  # gentle gap between range queries
+                        if date_range == "1_year":
+                            await asyncio.sleep(60)  # 1-year data is large — let server breathe
+                        elif date_range == "3_month":
+                            await fetcher.human_delay(3.0, 6.0)  # extra pacing for heavy ranges
+                        try:
+                            broker_holdings[symbol][date_range] = await fetcher.fetch_broker_holdings(symbol, date_range)
+                        except RuntimeError as e:
+                            if "HTTP 422" in str(e):
+                                ranges_with_422 += 1
+                                broker_holdings[symbol][date_range] = {"floor_sheet": [], "ltp": None}
+                                logger.warning(f"Broker holdings 422 for {symbol}/{date_range} — API unprocessable, skipping this range")
+                            else:
+                                broker_holdings[symbol][date_range] = {"error": str(e)}
+                                if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                                    logger.error("Stopping after auth failure on broker holdings.")
+                                    sys.exit(1)
+                        except Exception as e:
                             broker_holdings[symbol][date_range] = {"error": str(e)}
                             if "HTTP 401" in str(e) or "HTTP 403" in str(e):
                                 logger.error("Stopping after auth failure on broker holdings.")
                                 sys.exit(1)
+                    if ranges_with_422 >= ranges_total:
+                        consecutive_all_422 += 1
+                        if consecutive_all_422 >= 2:
+                            logger.warning(f"Broker holdings API returning 422 for ALL ranges on {consecutive_all_422} consecutive symbol(s) — stopping to avoid wasting requests")
+                            break
+                    else:
+                        consecutive_all_422 = 0
+                raw_data["broker_holdings"] = broker_holdings
+                for sym, ranges in broker_holdings.items():
+                    output_manager.compile_broker_holdings(date_str, sym, force=args.force, data_by_range=ranges)
+                    for rng, data in ranges.items():
+                        output_manager.save_json(data, date_str, f"broker_holdings__{sym}__{rng}.json", force=args.force)
+
+            # --- Dividend history (REMOVED — not needed for short-term analysis) ---
+            # if "dividend-history" in per_stock_needed:
+            #     logger.debug(f"Fetching dividend history for {len(watchlist_symbols)} symbol(s)...")
+            #     try:
+            #         await page.goto(config.BASE_API_URL + "/sastoshare/dividend-book/book-trend", wait_until="domcontentloaded")
+            #         await login.wait_for_cloudflare(page, timeout_ms=15000)
+            #         await fetcher.human_delay(1.5, 3.0)
+            #         all_div = await fetcher.fetch_dividend_history()
+            #         raw_data["dividend_history"] = [item for item in all_div if item.get("symbol") in watchlist_symbols]
+            #         output_manager.save_json(raw_data["dividend_history"], date_str, "dividend_history.json", force=args.force)
+            #     except Exception as e:
+            #         logger.error(f"Failed to fetch dividend history: {e}")
+
+            # --- Dealer cumulative navigation ---
+            if "broker-holding-changes" in per_stock_needed and fund_symbols:
+                logger.debug(f"Fetching broker holding changes for {len(fund_symbols)} symbol(s)...")
+                try:
+                    await page.goto(config.BASE_API_URL + "/sastoshare/dealers/cumulative", wait_until="domcontentloaded")
+                    await login.wait_for_cloudflare(page, timeout_ms=15000)
+                except Exception as e:
+                    logger.warning(f"Could not open broker holding changes page: {e}")
+                for sym in fund_symbols:
+                    try:
+                        broker_holding_changes[sym] = await fetcher.fetch_broker_holding_changes(sym)
                     except Exception as e:
-                        broker_holdings[symbol][date_range] = {"error": str(e)}
+                        logger.warning(f"Broker holding changes for {sym} failed: {e}")
+                        broker_holding_changes[sym] = {}
                         if "HTTP 401" in str(e) or "HTTP 403" in str(e):
-                            logger.error("Stopping after auth failure on broker holdings.")
+                            logger.error("Stopping after auth failure on broker holding changes.")
                             sys.exit(1)
-                if ranges_with_422 >= ranges_total:
-                    consecutive_all_422 += 1
-                    if consecutive_all_422 >= 2:
-                        logger.warning(f"Broker holdings API returning 422 for ALL ranges on {consecutive_all_422} consecutive symbol(s) — stopping to avoid wasting requests")
-                        break
-                else:
-                    consecutive_all_422 = 0
-            raw_data["broker_holdings"] = broker_holdings
-            for sym, ranges in broker_holdings.items():
-                output_manager.compile_broker_holdings(date_str, sym, force=args.force, data_by_range=ranges)
-                for rng, data in ranges.items():
-                    output_manager.save_json(data, date_str, f"broker_holdings__{sym}__{rng}.json", force=args.force)
-
-        # --- Dividend history (REMOVED — not needed for short-term analysis) ---
-        # if "dividend-history" in per_stock_needed:
-        #     logger.debug(f"Fetching dividend history for {len(watchlist_symbols)} symbol(s)...")
-        #     try:
-        #         await page.goto(config.BASE_API_URL + "/sastoshare/dividend-book/book-trend", wait_until="domcontentloaded")
-        #         await login.wait_for_cloudflare(page, timeout_ms=15000)
-        #         await fetcher.human_delay(1.5, 3.0)
-        #         all_div = await fetcher.fetch_dividend_history()
-        #         raw_data["dividend_history"] = [item for item in all_div if item.get("symbol") in watchlist_symbols]
-        #         output_manager.save_json(raw_data["dividend_history"], date_str, "dividend_history.json", force=args.force)
-        #     except Exception as e:
-        #         logger.error(f"Failed to fetch dividend history: {e}")
-
-        # --- Promoter lock ---
-        if "promoter-lock" in per_stock_needed:
-            logger.debug("Fetching promoter lock-in information...")
-            try:
-                await page.goto(config.BASE_API_URL + "/sastoshare/promoter-lock", wait_until="domcontentloaded")
-                await login.wait_for_cloudflare(page, timeout_ms=15000)
-                await fetcher.human_delay(3.0, 6.0)
-                all_lock = await fetcher.fetch_promoter_lock()
-                today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-                ninety_days_ahead = today + timedelta(days=90)
-                ninety_days_ago = today - timedelta(days=90)
-                filtered = []
-                for item in all_lock:
-                    ld = item.get("end_of_lock_period")
-                    if ld:
-                        try:
-                            exp_date = datetime.strptime(ld, "%Y-%m-%d")
-                            if ninety_days_ago <= exp_date <= ninety_days_ahead:
-                                filtered.append(item)
-                        except ValueError:
-                            continue
-                raw_data["promoter_lock"] = filtered
-                output_manager.save_json(filtered, date_str, "promoter_lock.json", force=args.force)
-            except Exception as e:
-                logger.error(f"Failed to fetch promoter lock: {e}")
-
-        # --- Dealer cumulative navigation ---
-        if "broker-holding-changes" in per_stock_needed and fund_symbols:
-            logger.debug(f"Fetching broker holding changes for {len(fund_symbols)} symbol(s)...")
-            try:
-                await page.goto(config.BASE_API_URL + "/sastoshare/dealers/cumulative", wait_until="domcontentloaded")
-                await login.wait_for_cloudflare(page, timeout_ms=15000)
-            except Exception as e:
-                logger.warning(f"Could not open broker holding changes page: {e}")
-            for sym in fund_symbols:
-                try:
-                    broker_holding_changes[sym] = await fetcher.fetch_broker_holding_changes(sym)
-                except Exception as e:
-                    logger.warning(f"Broker holding changes for {sym} failed: {e}")
-                    broker_holding_changes[sym] = {}
-                    if "HTTP 401" in str(e) or "HTTP 403" in str(e):
-                        logger.error("Stopping after auth failure on broker holding changes.")
-                        sys.exit(1)
-                await fetcher.human_delay(2.0, 6.0)
-            raw_data["broker_holding_changes"] = broker_holding_changes
-            for sym, data in broker_holding_changes.items():
-                output_manager.save_json(data, date_str, f"broker_holding_changes__{sym}.json", force=args.force)
-            for sym in broker_holding_changes:
-                output_manager.compile_broker_holding_changes(date_str, sym, force=args.force)
+                    await fetcher.human_delay(2.0, 6.0)
+                raw_data["broker_holding_changes"] = broker_holding_changes
+                for sym, data in broker_holding_changes.items():
+                    output_manager.save_json(data, date_str, f"broker_holding_changes__{sym}.json", force=args.force)
+                for sym in broker_holding_changes:
+                    output_manager.compile_broker_holding_changes(date_str, sym, force=args.force)
 
 
 
-        # --- Tier 3: Concurrent per-stock APIs (price-summary, price-performance, financials) ---
-        tier3_steps = per_stock_needed - {"fundamentals", "broker-holdings", "dividend-history", "promoter-lock", "broker-holding-changes"}
-        if tier3_steps and fund_symbols:
-            logger.info(f"Tier-3: {len(fund_symbols)} symbols, steps={sorted(tier3_steps)}")
-            tier3 = await fetcher.fetch_all_per_stock(fund_symbols, tier3_steps, sector_by_symbol)
-            output_manager.save_batch(tier3, date_str, force=args.force)
-            for sym in fund_symbols:
-                output_manager.compile_price_summary(date_str, sym, force=args.force)
-                output_manager.compile_price_performance(date_str, sym, force=args.force)
+            # --- Tier 3: Concurrent per-stock APIs (price-summary, price-performance, financials) ---
+            tier3_steps = per_stock_needed - {"fundamentals", "broker-holdings", "dividend-history", "promoter-lock", "broker-holding-changes"}
+            tier3 = {}
+            if tier3_steps and fund_symbols:
+                logger.info(f"Tier-3: {len(fund_symbols)} symbols, steps={sorted(tier3_steps)}")
+                tier3 = await fetcher.fetch_all_per_stock(fund_symbols, tier3_steps, sector_by_symbol)
+                output_manager.save_batch(tier3, date_str, force=args.force)
+                for sym in fund_symbols:
+                    output_manager.compile_price_summary(date_str, sym, force=args.force)
+                    output_manager.compile_price_performance(date_str, sym, force=args.force)
 
 
-            # Extract stock_financials from tier3 results
-            for key, val in tier3.items():
-                if key.startswith("stock_financials__"):
-                    sym = key.removeprefix("stock_financials__")
-                    financial_statements_by_symbol[sym] = val
-                    output_manager.compile_stock_financials(date_str, sym, force=args.force)
+                # Extract stock_financials from tier3 results
+                for key, val in tier3.items():
+                    if key.startswith("stock_financials__"):
+                        sym = key.removeprefix("stock_financials__")
+                        financial_statements_by_symbol[sym] = val
+                        output_manager.compile_stock_financials(date_str, sym, force=args.force)
 
-        # --- Per-symbol: price summary loop (might already be in tier3, handle both) ---
-        if "price-summary" in per_stock_needed and fund_symbols and not tier3:
-            # Only run if not already handled by Tier 3
-            for sym in fund_symbols:
-                try:
-                    ps_data = await fetcher.fetch_price_summary(sym)
-                    if ps_data and isinstance(ps_data, list) and len(ps_data) > 0:
-                        latest = ps_data[0]
-                        if sym not in market_summary_by_symbol:
-                            market_summary_by_symbol[sym] = {}
-                        if latest.get("close"):
-                            market_summary_by_symbol[sym]["ltp"] = float(latest["close"])
-                except Exception as e:
-                    logger.warning(f"Failed to fetch price summary for {sym}: {e}")
+            # --- Per-symbol: price summary loop (might already be in tier3, handle both) ---
+            if "price-summary" in per_stock_needed and fund_symbols and not tier3:
+                # Only run if not already handled by Tier 3
+                for sym in fund_symbols:
+                    try:
+                        ps_data = await fetcher.fetch_price_summary(sym)
+                        if ps_data and isinstance(ps_data, list) and len(ps_data) > 0:
+                            latest = ps_data[0]
+                            if sym not in market_summary_by_symbol:
+                                market_summary_by_symbol[sym] = {}
+                            if latest.get("close"):
+                                market_summary_by_symbol[sym]["ltp"] = float(latest["close"])
+                    except Exception as e:
+                        logger.warning(f"Failed to fetch price summary for {sym}: {e}")
 
-        # Cleanup browser
-        fetcher.set_browser_page(None)
-        await fetcher.close_request_context()
-        await browser.close()
-        await playwright.stop()
-        logger.success("Fetch phase complete. Browser closed.")
+        finally:
+            fetcher.set_browser_page(None)
+            await fetcher.close_request_context()
+            if browser is not None and browser.is_connected():
+                await browser.close()
+            await playwright.stop()
+            logger.success("Fetch phase complete. Browser closed.")
 
     # --- Consolidate (skip when using --from-compiled) ---
     if not args.from_compiled:

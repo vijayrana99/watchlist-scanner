@@ -362,10 +362,12 @@ def _load_trader_volume_sentiment(date_str: str, symbol: str) -> dict:
     result = {}
     for tl in ("1D", "1W", "1M", "3M"):
         raw = _load_raw(date_str, f"trader_volume_sentiment_{tl}.json")
-        if raw and isinstance(raw, dict) and "data" in raw:
-            for row in raw["data"]:
+        normalized = output_manager.normalize_trader_volume_sentiment(raw, tl)
+        if normalized and normalized.get("data") and normalized.get("schema"):
+            schema = normalized["schema"]
+            for row in normalized["data"]:
                 if isinstance(row, list) and len(row) >= 2 and row[0] == symbol:
-                    result[tl] = {raw["schema"][i]: row[i] for i in range(len(row))}
+                    result[tl] = {schema[i]: row[i] for i in range(min(len(schema), len(row)))}
                     break
     return result
 
@@ -896,65 +898,10 @@ async def fetch_global_context(page, date_str: str, force: bool = False) -> None
         if _needs(fname):
             try:
                 raw = await fetcher.fetch_trader_volume_sentiment(tl)
-                if isinstance(raw, dict) and "data" in raw:
-                    rows = []
-                    for item in raw["data"]:
-                        try:
-                            bulk_t = float(item.get("bulk_trans", 0))
-                            match_v = float(item.get("match_val", 0))
-                            mkt_b = float(item.get("buy_mkt", 0))
-                            mkt_s = float(item.get("sell_mkt", 0))
-                            buy_v = float(item.get("buy_val", 0))
-                            sell_v = float(item.get("sell_val", 0))
-                            traded_v = float(item.get("traded_val", 0))
-                            total_t = float(item.get("total_trans", 0))
-                        except (ValueError, TypeError):
-                            continue
-                        if traded_v == 0:
-                            continue
-                        btp = round(bulk_t / traded_v * 100, 1)
-                        map = round(match_v / traded_v * 100, 1)
-                        mbp = round(mkt_b / traded_v * 100, 1)
-                        msp = round(mkt_s / traded_v * 100, 1)
-                        bap = round(buy_v / traded_v * 100, 1)
-                        sap = round(sell_v / traded_v * 100, 1)
-                        rows.append([
-                            item.get("symbol", ""),
-                            bulk_t, btp,
-                            match_v, map,
-                            mkt_b, mbp,
-                            mkt_s, msp,
-                            round(mkt_b / mkt_s, 2) if mkt_s else None,
-                            buy_v, bap,
-                            sell_v, sap,
-                            round(buy_v / sell_v, 2) if sell_v else None,
-                            traded_v,
-                            int(total_t),
-                            None,  # bull_percentage - formula TBD
-                            None,  # bear_percentage - formula TBD
-                        ])
-                    compact = {
-                        "schema": [
-                            "symbol",
-                            "bulk_transactions", "bulk_transactions_percent",
-                            "match_amount", "match_amount_percent",
-                            "mkt_buy", "mkt_buy_percent",
-                            "mkt_sell", "mkt_sell_percent",
-                            "mkt_ratio",
-                            "buy_amount", "buy_amount_percent",
-                            "sell_amount", "sell_amount_percent",
-                            "amount_ratio",
-                            "traded_amount",
-                            "total_transactions",
-                            "bull_percentage",
-                            "bear_percentage",
-                        ],
-                        "data": rows,
-                        "period": tl,
-                        "_note": "All amounts in NPR. bull_percentage and bear_percentage TBD - formula pending",
-                    }
+                compact = output_manager.normalize_trader_volume_sentiment(raw, tl)
+                if compact is not None:
                     output_manager.save_json(compact, date_str, fname, force=True)
-                    logger.info(f"[single_stock] trader volume sentiment {tl} -> {len(rows)} symbols")
+                    logger.info(f"[single_stock] trader volume sentiment {tl} -> {len(compact['data'])} symbols")
                 else:
                     logger.warning(f"[single_stock] trader volume sentiment {tl}: no data in response")
             except Exception as e:

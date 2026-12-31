@@ -5,6 +5,8 @@ Reads from output/report/watchlist_{date}.json and produces
 output/report/watchlist_{date}.html using the dashboard template design.
 """
 
+from __future__ import annotations
+
 import json
 import re
 from pathlib import Path
@@ -74,12 +76,12 @@ def build_html(enriched_data: dict) -> str:
     """Build the full dashboard HTML by injecting enriched JSON into the template."""
     template = _read_template()
 
-    # Serialize the enriched data as JSON for embedding
-    raw_json = json.dumps(enriched_data, ensure_ascii=False)
+    # Serialize the enriched data as JSON for embedding (neutralize </script> sequences)
+    raw_json = json.dumps(enriched_data, ensure_ascii=False).replace("</", "<\\/")
 
     # Extract action summary from deep dive
     deep_dive = enriched_data.get("ai_analysis", {}).get("deep_dive_report", "")
-    action_rows = _extract_action_summary(deep_dive)
+    action_rows = _extract_action_summary(deep_dive).replace("</", "<\\/")
 
     # Find and replace the RAW data: match from "const RAW = " through "};"
     # The sample JSON spans one or many lines, ending with "};" then newline
@@ -92,7 +94,7 @@ def build_html(enriched_data: dict) -> str:
 
     # Update the title with the analysis date
     meta = enriched_data.get("meta", {})
-    date = meta.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))
+    date = html_escape(str(meta.get("analysis_date", datetime.now().strftime("%Y-%m-%d"))))
     html = html.replace(
         "<title>NEPSE Watchlist — May 21, 2026</title>",
         f"<title>NEPSE Watchlist — {date}</title>",

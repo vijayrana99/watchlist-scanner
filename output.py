@@ -42,7 +42,9 @@ def _normalise_watchlist_data(data: dict) -> dict:
     elif "buy_watchlist" in data:
         result["watchlist"] = data["buy_watchlist"]
 
-    if "sell_watchlist" in data:
+    if "sell_list" in data:
+        result["sell_watchlist"] = data["sell_list"]
+    elif "sell_watchlist" in data:
         result["sell_watchlist"] = data["sell_watchlist"]
 
     return result

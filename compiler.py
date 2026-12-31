@@ -407,8 +407,9 @@ def compile(date_str: str) -> dict:
         "trader_volume_sentiment": {"schema": tvs_schema, "periods": tvs_periods} if tvs_periods else {},
     }
 
+    compacts_expected = len(compacts)
     logger.info(
-        f"[compiler] compiled.json: {loaded}/11 compacts loaded, "
+        f"[compiler] compiled.json: {loaded}/{compacts_expected} compacts loaded, "
         f"{len(financials_by_symbol)} symbols with financials"
     )
 
@@ -416,7 +417,7 @@ def compile(date_str: str) -> dict:
         "meta": {
             "date":             date_str,
             "compacts_loaded":  loaded,
-            "compacts_expected": 10,
+            "compacts_expected": compacts_expected,
             "_fetched_at":      _now_iso(),
             "_data_notes": {
                 "filtering": (

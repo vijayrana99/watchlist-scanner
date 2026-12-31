@@ -51,19 +51,23 @@ async def call_ai(system_prompt: str, user_message: str, date_str: str = None, m
                 f"— prompt: ~{len(system_prompt)+len(user_message)} chars"
             )
 
+            create_kwargs = {
+                "model": model_id,
+                "temperature": 0.2,
+                "max_tokens": config.OPENROUTER_MAX_TOKENS,
+                "timeout": 120,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message},
+                ],
+            }
+            if config.OPENROUTER_REASONING_EFFORT:
+                create_kwargs["extra_body"] = {
+                    "reasoning": {"effort": config.OPENROUTER_REASONING_EFFORT},
+                }
+
             response = await asyncio.wait_for(
-                client.chat.completions.create(
-                    model=model_id,
-                    temperature=0.2,
-                    timeout=120,
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_message},
-                    ],
-                    extra_body={
-                        "reasoning": {"effort": "high"},
-                    },
-                ),
+                client.chat.completions.create(**create_kwargs),
                 timeout=180,
             )
 
